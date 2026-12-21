@@ -1,0 +1,58 @@
+---
+# Shared by the "repository" and "offline" (with repository metadata) methods.
+- name: Build the list of Docker packages
+  ansible.builtin.set_fact:
+    __docker_packages: >-
+      {{ __docker_package_specs | selectattr('enabled') | map(attribute='spec') | list + docker_extra_packages }}
+    __docker_package_names: >-
+      {{ __docker_package_specs | selectattr('enabled') | map(attribute='name') | list }}
+  vars:
+    __pin: "{{ docker_state != 'latest' }}"
+    __sep: "{{ __docker_pkg_version_sep }}"
+    __glob: "{{ __docker_pkg_version_glob }}"
+    __docker_package_specs:
+      - name: docker-ce
+        enabled: true
+        spec: "docker-ce{{ (__sep ~ __docker_pkg_epoch ~ docker_version ~ __glob) if (__pin and docker_version) else '' }}"
+      - name: docker-ce-cli
+        enabled: true
+        spec: "docker-ce-cli{{ (__sep ~ __docker_pkg_epoch ~ docker_version ~ __glob) if (__pin and docker_version) else '' }}"
+      - name: containerd.io
+        enabled: true
+        spec: "containerd.io{{ (__sep ~ docker_containerd_version ~ __glob) if (__pin and docker_containerd_version) else '' }}"
+      - name: docker-buildx-plugin
+        enabled: "{{ docker_install_buildx_plugin | bool }}"
+        spec: "docker-buildx-plugin{{ (__sep ~ docker_buildx_version ~ __glob) if (__pin and docker_buildx_version) else '' }}"
+      - name: docker-compose-plugin
+        enabled: "{{ docker_install_compose_plugin | bool }}"
+        spec: "docker-compose-plugin{{ (__sep ~ docker_compose_version ~ __glob) if (__pin and docker_compose_version) else '' }}"
+      - name: docker-ce-rootless-extras
+        enabled: "{{ docker_mode != 'rootful' }}"
+        spec: "docker-ce-rootless-extras{{ (__sep ~ __docker_pkg_epoch ~ docker_version ~ __glob) if (__pin and docker_version) else '' }}"
+
+- name: Install Docker packages (apt)
+  ansible.builtin.apt:
+    name: "{{ __docker_packages }}"
+    state: "{{ 'latest' if docker_state == 'latest' else 'present' }}"
+    update_cache: "{{ docker_install_method != 'offline' }}"
+    cache_valid_time: "{{ 0 if (__docker_repo_changed | default(false) | bool) else 3600 }}"
+    allow_downgrade: "{{ docker_allow_downgrade }}"
+    allow_change_held_packages: true
+    install_recommends: "{{ docker_apt_install_recommends }}"
+  when: ansible_facts['os_family'] == 'Debian'
+  notify: docker restart required
+
+- name: Install Docker packages (dnf)
+  ansible.builtin.dnf:
+    name: "{{ __docker_packages }}"
+    state: "{{ 'latest' if docker_state == 'latest' else 'present' }}"
+    update_cache: "{{ __docker_repo_changed | default(false) | bool }}"
+    disablerepo: "{{ '*' if docker_install_method == 'offline' else omit }}"
+    enablerepo: "{{ 'docker-ce-offline' if docker_install_method == 'offline' else omit }}"
+    allow_downgrade: "{{ docker_allow_downgrade }}"
+    disable_plugin: [versionlock]
+  when: ansible_facts['os_family'] == 'RedHat'
+  notify: docker restart required
+
+- name: Lock or unlock the Docker package versions
+  ansible.builtin.include_tasks: "hold-{{ ansible_facts['os_family'] }}.yml"

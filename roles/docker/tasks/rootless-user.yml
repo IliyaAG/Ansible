@@ -1,0 +1,100 @@
+---
+- name: "Check that the rootless user exists: {{ __docker_rootless_user.name }}"
+  ansible.builtin.assert:
+    that: __docker_rootless_user.name in ansible_facts.getent_passwd
+    fail_msg: "User {{ __docker_rootless_user.name }} does not exist (set docker_rootless_create_users: true to create it)."
+    quiet: true
+
+- name: Set facts for {{ __docker_rootless_user.name }}
+  ansible.builtin.set_fact:
+    __rl_name: "{{ __docker_rootless_user.name }}"
+    __rl_uid: "{{ ansible_facts.getent_passwd[__docker_rootless_user.name][1] }}"
+    __rl_gid: "{{ ansible_facts.getent_passwd[__docker_rootless_user.name][2] }}"
+    __rl_home: "{{ ansible_facts.getent_passwd[__docker_rootless_user.name][4] }}"
+    __rl_bin: "{{ docker_binary_install_dir if docker_install_method == 'binary' else '/usr/bin' }}"
+
+- name: Allocate subordinate UID/GID ranges
+  ansible.builtin.include_tasks: rootless-subid.yml
+  loop: [/etc/subuid, /etc/subgid]
+  loop_control:
+    loop_var: __subid_file
+
+- name: "Enable lingering so the daemon runs without a login: {{ __rl_name }}"
+  ansible.builtin.command: "loginctl enable-linger {{ __rl_name }}"
+  args:
+    creates: "/var/lib/systemd/linger/{{ __rl_name }}"
+
+- name: Start the user's systemd instance
+  ansible.builtin.systemd_service:
+    name: "user@{{ __rl_uid }}.service"
+    state: started
+
+- name: Wait for the user's runtime directory and bus
+  ansible.builtin.wait_for:
+    path: "/run/user/{{ __rl_uid }}/bus"
+    timeout: 60
+
+- name: Create ~/.config/docker
+  ansible.builtin.file:
+    path: "{{ __rl_home }}/.config/docker"
+    state: directory
+    owner: "{{ __rl_name }}"
+    group: "{{ __rl_gid }}"
+    mode: "0700"
+
+- name: Write the rootless daemon.json
+  ansible.builtin.copy:
+    content: >-
+      {{ docker_rootless_daemon_config
+         | combine(__docker_rootless_user.daemon_config | default({}), recursive=True)
+         | to_nice_json(indent=2) }}
+    dest: "{{ __rl_home }}/.config/docker/daemon.json"
+    owner: "{{ __rl_name }}"
+    group: "{{ __rl_gid }}"
+    mode: "0600"
+  register: __rl_daemon_json
+  when: docker_daemon_config_manage | bool
+
+- name: "Run dockerd-rootless-setuptool.sh install as {{ __rl_name }}"
+  ansible.builtin.command:
+    argv: >-
+      {{ [__rl_bin ~ '/dockerd-rootless-setuptool.sh', 'install']
+         + (['--skip-iptables'] if docker_rootless_skip_iptables | bool else []) }}
+    creates: "{{ __rl_home }}/.config/systemd/user/docker.service"
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: &rl_env
+    XDG_RUNTIME_DIR: "/run/user/{{ __rl_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __rl_uid }}/bus"
+    PATH: "{{ __rl_bin }}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  register: __rl_setup
+
+- name: "Enable and start the rootless daemon of {{ __rl_name }}"
+  ansible.builtin.systemd_service:
+    name: docker
+    scope: user
+    enabled: true
+    state: "{{ 'restarted' if (__rl_daemon_json is changed and __rl_setup is not changed) else 'started' }}"
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: *rl_env
+
+- name: Check the rootless CLI context
+  ansible.builtin.command: docker context inspect rootless --format '{{ "{{" }} .Endpoints.docker.Host {{ "}}" }}'
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: *rl_env
+  register: __rl_context
+  changed_when: false
+  failed_when: false
+
+- name: Create and select the rootless CLI context
+  ansible.builtin.shell: |
+    docker context rm -f rootless >/dev/null 2>&1 || true
+    docker context create rootless --description "Rootless mode" --docker "host=unix:///run/user/{{ __rl_uid }}/docker.sock"
+    docker context use rootless
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: *rl_env
+  changed_when: true
+  when: __rl_context.rc != 0 or __rl_context.stdout != ('unix:///run/user/' ~ __rl_uid ~ '/docker.sock')

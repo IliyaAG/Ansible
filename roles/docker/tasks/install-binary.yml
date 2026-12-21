@@ -1,0 +1,106 @@
+---
+- name: Remove conflicting distribution packages
+  ansible.builtin.package:
+    name: "{{ docker_conflicting_packages + __docker_all_package_names }}"
+    state: absent
+  when:
+    - docker_remove_conflicting_packages | bool
+    - ansible_facts['os_family'] in __docker_supported_os_families
+
+- name: Install runtime dependencies of the static binaries
+  ansible.builtin.package:
+    name: [iptables, tar]
+    state: present
+
+- name: Create directories for the binaries
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ docker_binary_cache_dir }}"
+    - "{{ docker_binary_install_dir }}"
+    - "{{ __docker_cli_plugins_dir }}"
+
+- name: Get the Docker static archive
+  ansible.builtin.include_tasks: binary-fetch.yml
+  vars:
+    __fetch_src: "{{ docker_binary_src }}"
+    __fetch_url: "{{ docker_binary_url }}"
+    __fetch_dest: "{{ __docker_binary_archive }}"
+    __fetch_mode: "0644"
+    __fetch_checksum: "{{ docker_binary_checksum }}"
+
+- name: Install the Docker binaries
+  ansible.builtin.unarchive:
+    src: "{{ __docker_binary_archive }}"
+    dest: "{{ docker_binary_install_dir }}"
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    owner: root
+    group: root
+  notify: docker restart required
+
+- name: Get the rootless extras archive
+  ansible.builtin.include_tasks: binary-fetch.yml
+  vars:
+    __fetch_src: "{{ docker_binary_rootless_src }}"
+    __fetch_url: "{{ docker_binary_rootless_url }}"
+    __fetch_dest: "{{ __docker_binary_rootless_archive }}"
+    __fetch_mode: "0644"
+  when: docker_mode != 'rootful'
+
+- name: Install the rootless extras
+  ansible.builtin.unarchive:
+    src: "{{ __docker_binary_rootless_archive }}"
+    dest: "{{ docker_binary_install_dir }}"
+    remote_src: true
+    extra_opts: [--strip-components=1]
+    owner: root
+    group: root
+  when: docker_mode != 'rootful'
+
+- name: Install the compose plugin
+  ansible.builtin.include_tasks: binary-fetch.yml
+  vars:
+    __fetch_src: "{{ docker_binary_compose_src }}"
+    __fetch_url: "{{ docker_binary_compose_url }}"
+    __fetch_dest: "{{ __docker_cli_plugins_dir }}/docker-compose"
+    __fetch_mode: "0755"
+  when:
+    - docker_install_compose_plugin | bool
+    - docker_binary_compose_src | length > 0 or docker_compose_version | length > 0
+
+- name: Install the buildx plugin
+  ansible.builtin.include_tasks: binary-fetch.yml
+  vars:
+    __fetch_src: "{{ docker_binary_buildx_src }}"
+    __fetch_url: "{{ docker_binary_buildx_url }}"
+    __fetch_dest: "{{ __docker_cli_plugins_dir }}/docker-buildx"
+    __fetch_mode: "0755"
+  when:
+    - docker_install_buildx_plugin | bool
+    - docker_binary_buildx_src | length > 0 or docker_buildx_version | length > 0
+
+- name: Create the docker group
+  ansible.builtin.group:
+    name: "{{ docker_group }}"
+    system: true
+    state: present
+
+- name: Install the systemd units
+  ansible.builtin.template:
+    src: "systemd/{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - containerd.service
+    - docker.service
+    - docker.socket
+  notify:
+    - docker daemon-reload
+    - docker restart required

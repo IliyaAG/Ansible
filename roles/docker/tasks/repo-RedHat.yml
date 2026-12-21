@@ -1,0 +1,58 @@
+---
+- name: Trust the mirror CA
+  ansible.builtin.include_tasks: repo-ca.yml
+  when: docker_repo_ca_cert_content | length > 0
+
+- name: Install the repository GPG key from content
+  ansible.builtin.copy:
+    content: "{{ docker_repo_gpg_key_content }}"
+    dest: "{{ __docker_rpm_gpg_key }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: __docker_repo_key_content
+  when: docker_repo_gpg_check | bool and docker_repo_gpg_key_content | length > 0
+
+- name: Download the repository GPG key
+  ansible.builtin.get_url:
+    url: "{{ docker_repo_gpg_key_url }}"
+    dest: "{{ __docker_rpm_gpg_key }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+    url_username: "{{ docker_repo_username | default(omit, true) }}"
+    url_password: "{{ docker_repo_password | default(omit, true) }}"
+    force_basic_auth: "{{ docker_repo_username | length > 0 }}"
+    validate_certs: "{{ docker_repo_validate_certs }}"
+  environment: "{{ {'https_proxy': docker_repo_proxy, 'http_proxy': docker_repo_proxy} if docker_repo_proxy | length > 0 else {} }}"
+  register: __docker_repo_key_url
+  when: docker_repo_gpg_check | bool and docker_repo_gpg_key_content | length == 0
+  no_log: "{{ docker_no_log }}"
+
+- name: Import the repository GPG key
+  ansible.builtin.rpm_key:
+    key: "{{ __docker_rpm_gpg_key }}"
+    state: present
+  when: docker_repo_gpg_check | bool
+
+- name: Add the Docker yum repository
+  ansible.builtin.yum_repository:
+    name: "docker-ce-{{ docker_repo_channel }}"
+    description: "Docker CE {{ docker_repo_channel }} (managed by Ansible)"
+    file: docker-ce
+    baseurl: "{{ docker_yum_baseurl }}"
+    enabled: true
+    gpgcheck: "{{ docker_repo_gpg_check }}"
+    gpgkey: "{{ ('file://' ~ __docker_rpm_gpg_key) if docker_repo_gpg_check else omit }}"
+    sslverify: "{{ docker_repo_validate_certs }}"
+    username: "{{ docker_repo_username | default(omit, true) }}"
+    password: "{{ docker_repo_password | default(omit, true) }}"
+    proxy: "{{ docker_repo_proxy | default(omit, true) }}"
+  register: __docker_repo_file
+  no_log: "{{ docker_no_log }}"
+
+- name: Remember whether the package cache must be refreshed
+  ansible.builtin.set_fact:
+    __docker_repo_changed: >-
+      {{ (__docker_repo_file is changed) or (__docker_repo_key_content is changed) or (__docker_repo_key_url is changed) }}

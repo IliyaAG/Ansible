@@ -1,2 +1,253 @@
 ---
-# defaults file for docker
+# =============================================================================
+# docker role: every option is a variable. See README.md for full examples.
+# Variables prefixed with "__docker_" (vars/) are internal: do not override.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# What to do
+# -----------------------------------------------------------------------------
+# present : install (or pin to docker_version) and configure
+# latest  : upgrade to the newest version available in the repository
+# absent  : uninstall (see docker_uninstall_purge to also delete data)
+docker_state: present
+
+# rootful : classic system daemon (docker.service)
+# rootless: per-user daemons only; the system daemon is stopped and disabled
+# both    : system daemon + per-user rootless daemons
+docker_mode: rootful
+
+# repository : install from a package repository (official, internal mirror or pre-configured)
+# offline    : install from a bundle of .deb/.rpm files copied from the controller
+# binary     : install the static binaries (docker-<version>.tgz), any systemd distro
+docker_install_method: repository
+
+# -----------------------------------------------------------------------------
+# Versions ("" = newest available). Example: docker_version: "29.1.3"
+# Changing the value upgrades (or, with docker_allow_downgrade, downgrades).
+# -----------------------------------------------------------------------------
+docker_version: ""
+docker_containerd_version: ""
+docker_buildx_version: ""
+docker_compose_version: ""
+docker_allow_downgrade: false
+
+# Lock packages so "apt upgrade" / "dnf update" never upgrade Docker behind your back
+# (apt-mark hold on Debian, dnf versionlock on RedHat). The role itself bypasses the lock.
+docker_hold_packages: true
+
+# -----------------------------------------------------------------------------
+# Packages
+# -----------------------------------------------------------------------------
+docker_install_buildx_plugin: true
+docker_install_compose_plugin: true
+# Create /usr/local/bin/docker-compose -> compose plugin (for old "docker-compose" scripts)
+docker_compose_standalone_link: false
+docker_extra_packages: []                # e.g. [pigz] for faster layer decompression
+# apt only: also install "Recommends" (git, pigz, xz-utils...). Off keeps servers lean.
+docker_apt_install_recommends: false
+
+# Remove distro packages that conflict with docker-ce (docker.io, podman-docker, runc, ...)
+docker_remove_conflicting_packages: true
+docker_conflicting_packages: "{{ __docker_conflicting_packages }}"
+
+# -----------------------------------------------------------------------------
+# Repository (docker_install_method: repository)
+# -----------------------------------------------------------------------------
+# official : https://download.docker.com
+# mirror   : your internal mirror / proxy (Nexus, Artifactory, Pulp, aptly, Harbor...)
+# none     : do not touch repositories; packages come from repos already configured
+#            on the host (Satellite, Katello, Spacewalk, custom sources.list...)
+docker_repo_mode: official
+docker_repo_channel: stable            # stable | test
+
+# Auto-detected: ubuntu, debian, raspbian, centos, rhel, fedora
+docker_repo_distribution: "{{ __docker_repo_distribution }}"
+
+# Base URL that contains the "gpg" file and the dists/ (apt) or $releasever/ (yum) tree.
+docker_repo_official_url: "https://download.docker.com/linux/{{ docker_repo_distribution }}"
+docker_repo_mirror_url: ""             # e.g. https://nexus.example.com/repository/docker-ce-ubuntu
+docker_repo_base_url: "{{ docker_repo_mirror_url if docker_repo_mode == 'mirror' else docker_repo_official_url }}"
+
+# Fine-grained overrides (only change when your mirror layout differs from upstream)
+docker_apt_repo_url: "{{ docker_repo_base_url }}"
+docker_apt_suite: "{{ ansible_facts['distribution_release'] }}"
+docker_apt_arch: "{{ __docker_apt_arch_map[ansible_facts['architecture']] | default(ansible_facts['architecture']) }}"
+docker_yum_baseurl: "{{ docker_repo_base_url }}/$releasever/$basearch/{{ docker_repo_channel }}"
+
+# GPG: either a URL or the ASCII-armored key itself (handy for air-gapped mirrors)
+docker_repo_gpg_check: true
+docker_repo_gpg_key_url: "{{ docker_repo_base_url }}/gpg"
+docker_repo_gpg_key_content: ""
+
+# Repository access (store credentials in Ansible Vault!)
+docker_repo_username: ""
+docker_repo_password: ""
+docker_repo_validate_certs: true
+docker_repo_proxy: ""                  # proxy used only for the Docker repo, e.g. http://proxy:3128
+docker_repo_ca_cert_content: ""        # PEM of the private CA that signed the mirror's certificate
+# Remove a legacy /etc/apt/sources.list.d/docker.list (or other old file) from manual installs
+docker_repo_cleanup_legacy: true
+
+# -----------------------------------------------------------------------------
+# Offline (docker_install_method: offline)
+# A directory or .tar.gz with .deb/.rpm files. If it holds repository metadata
+# (repodata/ or Packages[.gz]), a local repo is created and version pinning works;
+# otherwise all files are installed together. Build one with tools/build-offline-bundle.sh
+# -----------------------------------------------------------------------------
+docker_offline_bundle_src: ""          # on the controller, e.g. files/offline/ubuntu-24.04-amd64.tar.gz
+docker_offline_bundle_remote_src: false  # true = docker_offline_bundle_src is already on the target host
+docker_offline_dir: /opt/docker-offline
+
+# -----------------------------------------------------------------------------
+# Static binaries (docker_install_method: binary). docker_version is required.
+# Each *_src is a file on the controller (air-gapped); if empty, *_url is downloaded.
+# -----------------------------------------------------------------------------
+docker_binary_install_dir: /usr/bin
+docker_binary_base_url: "https://download.docker.com/linux/static/{{ docker_repo_channel }}/{{ ansible_facts['architecture'] }}"
+docker_binary_url: "{{ docker_binary_base_url }}/docker-{{ docker_version }}.tgz"
+docker_binary_src: ""
+docker_binary_rootless_url: "{{ docker_binary_base_url }}/docker-rootless-extras-{{ docker_version }}.tgz"
+docker_binary_rootless_src: ""
+docker_binary_compose_url: >-
+  https://github.com/docker/compose/releases/download/v{{ docker_compose_version }}/docker-compose-linux-{{ ansible_facts['architecture'] }}
+docker_binary_compose_src: ""
+docker_binary_buildx_url: >-
+  https://github.com/docker/buildx/releases/download/v{{ docker_buildx_version }}/buildx-v{{ docker_buildx_version }}.linux-{{ docker_apt_arch }}
+docker_binary_buildx_src: ""
+docker_binary_checksum: ""             # e.g. "sha256:abc..." for docker-<version>.tgz
+docker_binary_cache_dir: /var/cache/docker-binary
+
+# -----------------------------------------------------------------------------
+# daemon.json: convenience variables. null / "" / [] / {} = key not written.
+# Anything not covered here goes into docker_daemon_config (free-form, wins on conflict).
+# -----------------------------------------------------------------------------
+docker_daemon_config_manage: true
+docker_daemon_config_dir: /etc/docker
+docker_daemon_config_validate: true    # dockerd --validate before writing (Docker >= 23)
+
+docker_registry_mirrors: []            # ["https://mirror.gcr.io", "https://registry.example.com"]
+docker_insecure_registries: []         # ["registry.local:5000", "10.0.0.0/8"]
+docker_data_root: ""                   # "/data/docker"
+docker_storage_driver: ""              # "overlay2"
+docker_storage_opts: []
+docker_log_driver: json-file
+docker_log_level: ""                   # debug | info | warn | error | fatal
+docker_log_opts:
+  max-size: "100m"
+  max-file: "3"
+docker_live_restore: null              # true keeps containers running during daemon restarts (not with Swarm)
+docker_cgroup_driver: ""               # "systemd" -> exec-opts native.cgroupdriver=systemd
+docker_exec_opts: []
+docker_dns: []
+docker_dns_search: []
+docker_dns_opts: []
+docker_bip: ""                         # "172.26.0.1/16"
+docker_default_address_pools: []       # [{base: "172.80.0.0/16", size: 24}]
+docker_mtu: null
+docker_ipv6: null
+docker_fixed_cidr_v6: ""
+docker_ip_forward: null
+docker_iptables: null
+docker_ip6tables: null
+docker_icc: null
+docker_userland_proxy: null
+docker_userns_remap: ""                # "default"
+docker_no_new_privileges: null
+docker_selinux_enabled: null
+docker_default_ulimits: {}             # {nofile: {Name: nofile, Hard: 65536, Soft: 65536}}
+docker_max_concurrent_downloads: null
+docker_max_concurrent_uploads: null
+docker_shutdown_timeout: null
+docker_metrics_addr: ""                # "127.0.0.1:9323"
+docker_experimental: null
+docker_debug: null
+docker_features: {}                    # {buildkit: true, containerd-snapshotter: true}
+docker_builder: {}                     # {gc: {enabled: true, defaultKeepStorage: "20GB"}}
+docker_default_runtime: ""
+docker_runtimes: {}                    # {nvidia: {path: nvidia-container-runtime}}
+# Listen addresses. When set, the role removes "-H fd://" from the systemd unit for you.
+docker_daemon_hosts: []                # ["unix:///var/run/docker.sock", "tcp://0.0.0.0:2376"]
+
+# Free-form daemon.json, deep-merged on top of the variables above.
+docker_daemon_config: {}
+# Layering: every variable named docker_daemon_config__<anything> (group_vars, host_vars...)
+# is also deep-merged, in alphabetical order of the name, so groups can add keys
+# without copying the whole dict. Example: docker_daemon_config__gpu: {default-runtime: nvidia}
+
+# -----------------------------------------------------------------------------
+# TLS for the TCP socket (put the key in Vault). Adds tls* keys to daemon.json.
+# -----------------------------------------------------------------------------
+docker_tls_enabled: false
+docker_tls_verify: true
+docker_tls_dir: /etc/docker/tls
+docker_tls_ca_cert: ""                 # PEM content
+docker_tls_cert: ""                    # PEM content
+docker_tls_key: ""                     # PEM content -> "{{ vault_docker_tls_key }}"
+
+# -----------------------------------------------------------------------------
+# systemd service
+# -----------------------------------------------------------------------------
+docker_service_manage: true
+docker_service_enabled: true
+docker_service_state: started
+# What a configuration change triggers: restart | reload | none
+# (reload = SIGHUP: only some daemon.json keys are reloadable; see README)
+docker_config_change_action: restart
+docker_proxy_http: ""                  # "http://user:{{ vault_proxy_password }}@proxy:3128"
+docker_proxy_https: ""
+docker_proxy_no: "localhost,127.0.0.1"
+docker_service_environment: {}         # extra Environment= for docker.service
+docker_service_override: ""            # raw extra lines for the [Service] section
+docker_containerd_service_override: "" # raw extra lines for containerd.service [Service]
+
+# -----------------------------------------------------------------------------
+# Users and registry logins
+# -----------------------------------------------------------------------------
+docker_group: docker
+# Users added to the docker group (root-equivalent access; prefer rootless mode where possible)
+docker_users: []
+# Registry credentials written to ~/.docker/config.json (merged, other settings kept).
+# - registry: registry.example.com
+#   username: ci
+#   password: "{{ vault_registry_password }}"
+#   users: [root, deploy]       # optional, default docker_registry_auth_users
+#   state: present              # absent = logout
+docker_registry_auths: []
+docker_registry_auth_users: [root]
+
+# -----------------------------------------------------------------------------
+# Rootless (docker_mode: rootless | both)
+# Each entry is a user name or a dict:
+#   {name: alice, subid_start: 200000, subid_count: 65536, daemon_config: {...}}
+# -----------------------------------------------------------------------------
+docker_rootless_users: []
+docker_rootless_create_users: false    # create the users if they do not exist
+docker_rootless_subid_count: 65536
+docker_rootless_skip_iptables: false
+# Loaded now and at boot (modules-load.d); a module the kernel lacks is ignored
+docker_rootless_kernel_modules: [nf_tables, ip_tables]
+# Lowest port unprivileged users may bind (0 = all, needed to publish 80/443). "" = unmanaged.
+docker_rootless_unprivileged_port_start: ""
+# Ubuntu >= 23.10 restricts unprivileged user namespaces with AppArmor; add the rootlesskit profile.
+docker_rootless_apparmor_profile: true
+# daemon.json for rootless daemons (~/.config/docker/daemon.json). Default: the system
+# config without keys that make no sense in rootless mode. Per-user daemon_config is merged on top.
+docker_rootless_daemon_config: "{{ docker_daemon_config_effective | dict2items | rejectattr('key', 'in', __docker_rootless_unsupported_keys) | items2dict }}"
+docker_rootless_prerequisite_packages: "{{ __docker_rootless_packages }}"
+
+# -----------------------------------------------------------------------------
+# Uninstall (docker_state: absent)
+# -----------------------------------------------------------------------------
+# DANGER: deletes images, containers, volumes and configuration
+docker_uninstall_purge: false
+docker_uninstall_remove_repo: true
+docker_uninstall_data_dirs:
+  - /var/lib/docker
+  - /var/lib/containerd
+  - /etc/docker
+  - "{{ docker_data_root }}"
+
+# Hide secrets (registry/repo passwords, TLS keys, proxy credentials) from logs.
+# Set to false only while debugging.
+docker_no_log: true

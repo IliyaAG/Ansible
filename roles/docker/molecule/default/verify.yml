@@ -1,0 +1,50 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Docker answers
+      ansible.builtin.command: docker info --format '{{ "{{" }} json . {{ "}}" }}'
+      register: __info
+      changed_when: false
+
+    - name: Parse docker info
+      ansible.builtin.set_fact:
+        __info_json: "{{ __info.stdout | from_json }}"
+
+    - name: Check daemon settings
+      ansible.builtin.assert:
+        that:
+          - "'https://mirror.gcr.io/' in __info_json.RegistryConfig.Mirrors"
+          - __info_json.LiveRestoreEnabled
+        quiet: true
+
+    - name: Read daemon.json
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: __daemon_json
+
+    - name: Check daemon.json layering
+      ansible.builtin.assert:
+        that:
+          - (__daemon_json.content | b64decode | from_json)['features']['buildkit']
+          - (__daemon_json.content | b64decode | from_json)['log-opts']['max-size'] == '100m'
+          - (__daemon_json.content | b64decode | from_json)['default-address-pools'][0]['size'] == 24
+        quiet: true
+
+    - name: Compose plugin and standalone link work
+      ansible.builtin.command: docker-compose version
+      changed_when: false
+
+    - name: Check that tester is in the docker group
+      ansible.builtin.command: id -nG tester
+      register: __groups
+      changed_when: false
+      failed_when: "'docker' not in __groups.stdout.split()"
+
+    - name: Check registry credentials for tester
+      ansible.builtin.slurp:
+        src: /home/tester/.docker/config.json
+      register: __cfg
+      failed_when: "'registry.example.com' not in (__cfg.content | b64decode | from_json).auths"

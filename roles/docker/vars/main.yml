@@ -1,2 +1,129 @@
 ---
-# vars file for docker
+# Internal variables. Do not override; use the documented variables in defaults/main.yml.
+
+__docker_supported_os_families: [Debian, RedHat]
+
+__docker_repo_distribution_map:
+  Ubuntu: ubuntu
+  Debian: debian
+  Raspbian: raspbian
+  Pop!_OS: ubuntu
+  Linux Mint: ubuntu
+  RedHat: rhel
+  CentOS: centos
+  Rocky: centos
+  AlmaLinux: centos
+  OracleLinux: centos
+  Fedora: fedora
+__docker_repo_distribution: >-
+  {{ __docker_repo_distribution_map[ansible_facts['distribution']]
+     | default('debian' if ansible_facts['os_family'] == 'Debian' else 'centos') }}
+
+__docker_apt_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+  armv7l: armhf
+  armv6l: armhf
+  ppc64le: ppc64el
+  s390x: s390x
+
+# Keys that must not be copied into a rootless daemon.json
+__docker_rootless_unsupported_keys:
+  - hosts
+  - data-root
+  - userns-remap
+  - pidfile
+  - exec-root
+  - cgroup-parent
+  - selinux-enabled
+  - tls
+  - tlsverify
+  - tlscacert
+  - tlscert
+  - tlskey
+
+# daemon.json keys built from the convenience variables (empty values are dropped)
+__docker_daemon_config_convenience:
+  registry-mirrors: "{{ docker_registry_mirrors }}"
+  insecure-registries: "{{ docker_insecure_registries }}"
+  data-root: "{{ docker_data_root }}"
+  storage-driver: "{{ docker_storage_driver }}"
+  storage-opts: "{{ docker_storage_opts }}"
+  log-driver: "{{ docker_log_driver }}"
+  log-level: "{{ docker_log_level }}"
+  log-opts: "{{ docker_log_opts }}"
+  live-restore: "{{ none if docker_live_restore is none else (docker_live_restore | bool) }}"
+  exec-opts: >-
+    {{ docker_exec_opts + (['native.cgroupdriver=' ~ docker_cgroup_driver] if docker_cgroup_driver | length > 0 else []) }}
+  dns: "{{ docker_dns }}"
+  dns-search: "{{ docker_dns_search }}"
+  dns-opts: "{{ docker_dns_opts }}"
+  bip: "{{ docker_bip }}"
+  default-address-pools: "{{ docker_default_address_pools }}"
+  mtu: "{{ none if docker_mtu is none else (docker_mtu | int) }}"
+  ipv6: "{{ none if docker_ipv6 is none else (docker_ipv6 | bool) }}"
+  fixed-cidr-v6: "{{ docker_fixed_cidr_v6 }}"
+  ip-forward: "{{ none if docker_ip_forward is none else (docker_ip_forward | bool) }}"
+  iptables: "{{ none if docker_iptables is none else (docker_iptables | bool) }}"
+  ip6tables: "{{ none if docker_ip6tables is none else (docker_ip6tables | bool) }}"
+  icc: "{{ none if docker_icc is none else (docker_icc | bool) }}"
+  userland-proxy: "{{ none if docker_userland_proxy is none else (docker_userland_proxy | bool) }}"
+  userns-remap: "{{ docker_userns_remap }}"
+  no-new-privileges: "{{ none if docker_no_new_privileges is none else (docker_no_new_privileges | bool) }}"
+  selinux-enabled: "{{ none if docker_selinux_enabled is none else (docker_selinux_enabled | bool) }}"
+  default-ulimits: "{{ docker_default_ulimits }}"
+  max-concurrent-downloads: "{{ none if docker_max_concurrent_downloads is none else (docker_max_concurrent_downloads | int) }}"
+  max-concurrent-uploads: "{{ none if docker_max_concurrent_uploads is none else (docker_max_concurrent_uploads | int) }}"
+  shutdown-timeout: "{{ none if docker_shutdown_timeout is none else (docker_shutdown_timeout | int) }}"
+  metrics-addr: "{{ docker_metrics_addr }}"
+  experimental: "{{ none if docker_experimental is none else (docker_experimental | bool) }}"
+  debug: "{{ none if docker_debug is none else (docker_debug | bool) }}"
+  features: "{{ docker_features }}"
+  builder: "{{ docker_builder }}"
+  default-runtime: "{{ docker_default_runtime }}"
+  runtimes: "{{ docker_runtimes }}"
+  hosts: "{{ docker_daemon_hosts }}"
+  group: "{{ docker_group if docker_group != 'docker' else '' }}"
+
+__docker_daemon_config_tls:
+  tls: true
+  tlsverify: "{{ docker_tls_verify }}"
+  tlscacert: "{{ docker_tls_dir }}/ca.pem"
+  tlscert: "{{ docker_tls_dir }}/server-cert.pem"
+  tlskey: "{{ docker_tls_dir }}/server-key.pem"
+
+# All package names the role may install (used for hold/unhold and uninstall)
+__docker_all_package_names:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+  - docker-ce-rootless-extras
+
+# Files shipped in docker-<version>.tgz and docker-rootless-extras-<version>.tgz
+__docker_binary_files:
+  - containerd
+  - containerd-shim-runc-v2
+  - ctr
+  - docker
+  - docker-init
+  - docker-proxy
+  - dockerd
+  - runc
+__docker_binary_rootless_files:
+  - dockerd-rootless.sh
+  - dockerd-rootless-setuptool.sh
+  - rootlesskit
+  - rootlesskit-docker-proxy
+  - vpnkit
+
+__docker_cli_plugins_dir: >-
+  {{ '/usr/libexec/docker/cli-plugins' if docker_install_method != 'binary' else '/usr/local/lib/docker/cli-plugins' }}
+
+__docker_dockerd_path: "{{ docker_binary_install_dir ~ '/dockerd' if docker_install_method == 'binary' else '/usr/bin/dockerd' }}"
+
+__docker_binary_archive: >-
+  {{ docker_binary_cache_dir }}/{{ (docker_binary_src if docker_binary_src | length > 0 else docker_binary_url) | basename }}
+__docker_binary_rootless_archive: >-
+  {{ docker_binary_cache_dir }}/{{ (docker_binary_rootless_src if docker_binary_rootless_src | length > 0 else docker_binary_rootless_url) | basename }}

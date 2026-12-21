@@ -1,0 +1,12 @@
+---
+- name: Read user accounts
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Write registry credentials for each user
+  ansible.builtin.include_tasks: registry-auth-user.yml
+  loop: >-
+    {{ docker_registry_auths | map(attribute='users', default=docker_registry_auth_users)
+       | flatten | unique | select('in', ansible_facts.getent_passwd) | list }}
+  loop_control:
+    loop_var: __docker_auth_user

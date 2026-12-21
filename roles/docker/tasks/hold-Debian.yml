@@ -1,0 +1,10 @@
+---
+- name: Read installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Hold or release Docker packages (apt-mark)
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: "{{ 'hold' if docker_hold_packages else 'install' }}"
+  loop: "{{ __docker_package_names | select('in', ansible_facts.packages) | list }}"

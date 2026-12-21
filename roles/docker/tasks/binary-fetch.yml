@@ -1,0 +1,29 @@
+---
+# Puts one artifact on the target: copied from the controller (air-gapped) or downloaded.
+# Expects: __fetch_src, __fetch_url, __fetch_dest, __fetch_mode, __fetch_checksum (optional)
+- name: "Copy the artifact from the controller: {{ __fetch_dest | basename }}"
+  ansible.builtin.copy:
+    src: "{{ __fetch_src }}"
+    dest: "{{ __fetch_dest }}"
+    owner: root
+    group: root
+    mode: "{{ __fetch_mode }}"
+  register: __docker_fetch_copy
+  when: __fetch_src | length > 0
+
+- name: "Download {{ __fetch_dest | basename }}"
+  ansible.builtin.get_url:
+    url: "{{ __fetch_url }}"
+    dest: "{{ __fetch_dest }}"
+    owner: root
+    group: root
+    mode: "{{ __fetch_mode }}"
+    checksum: "{{ __fetch_checksum | default(omit, true) }}"
+    validate_certs: "{{ docker_repo_validate_certs }}"
+  environment: "{{ {'https_proxy': docker_repo_proxy, 'http_proxy': docker_repo_proxy} if docker_repo_proxy | length > 0 else {} }}"
+  register: __docker_fetch_url
+  when: __fetch_src | length == 0
+
+- name: Record the result
+  ansible.builtin.set_fact:
+    __docker_fetch_changed: "{{ (__docker_fetch_copy is changed) or (__docker_fetch_url is changed) }}"

@@ -1,0 +1,14 @@
+---
+- name: Add users to the docker group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: "{{ docker_group }}"
+    append: true
+  loop: "{{ docker_users }}"
+  register: __docker_users_result
+
+- name: Reset the connection so the current user gets the new group
+  ansible.builtin.meta: reset_connection
+  when:
+    - __docker_users_result is changed
+    - (ansible_user | default(lookup('ansible.builtin.env', 'USER'))) in docker_users

@@ -1,0 +1,85 @@
+---
+- name: Create systemd drop-in directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [docker, containerd]
+
+- name: Write or remove docker.service drop-ins
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "/etc/systemd/system/{{ item.unit }}.service.d/{{ item.file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ __dropins | selectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.unit }}/{{ item.file }}"
+  notify:
+    - docker daemon-reload
+    - docker restart required
+  no_log: "{{ docker_no_log }}"
+  vars: &dropins
+    __dropins:
+      - unit: docker
+        file: 10-hosts.conf
+        enabled: "{{ 'hosts' in docker_daemon_config_effective }}"
+        content: |
+          # Managed by Ansible (docker role): "hosts" is set in daemon.json, so -H must not be passed here
+          [Service]
+          ExecStart=
+          ExecStart={{ __docker_dockerd_path }} --containerd=/run/containerd/containerd.sock
+      - unit: docker
+        file: 20-proxy.conf
+        enabled: "{{ (docker_proxy_http ~ docker_proxy_https) | length > 0 }}"
+        content: |
+          # Managed by Ansible (docker role)
+          [Service]
+          {% if docker_proxy_http %}
+          Environment="HTTP_PROXY={{ docker_proxy_http }}"
+          Environment="http_proxy={{ docker_proxy_http }}"
+          {% endif %}
+          {% if docker_proxy_https %}
+          Environment="HTTPS_PROXY={{ docker_proxy_https }}"
+          Environment="https_proxy={{ docker_proxy_https }}"
+          {% endif %}
+          Environment="NO_PROXY={{ docker_proxy_no }}"
+          Environment="no_proxy={{ docker_proxy_no }}"
+      - unit: docker
+        file: 30-environment.conf
+        enabled: "{{ docker_service_environment | length > 0 }}"
+        content: |
+          # Managed by Ansible (docker role)
+          [Service]
+          {% for k, v in docker_service_environment.items() %}
+          Environment="{{ k }}={{ v }}"
+          {% endfor %}
+      - unit: docker
+        file: 40-override.conf
+        enabled: "{{ docker_service_override | length > 0 }}"
+        content: |
+          # Managed by Ansible (docker role)
+          [Service]
+          {{ docker_service_override }}
+      - unit: containerd
+        file: 40-override.conf
+        enabled: "{{ docker_containerd_service_override | length > 0 }}"
+        content: |
+          # Managed by Ansible (docker role)
+          [Service]
+          {{ docker_containerd_service_override }}
+
+- name: Remove unused drop-ins
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item.unit }}.service.d/{{ item.file }}"
+    state: absent
+  loop: "{{ __dropins | rejectattr('enabled') | list }}"
+  loop_control:
+    label: "{{ item.unit }}/{{ item.file }}"
+  notify:
+    - docker daemon-reload
+    - docker restart required
+  vars: *dropins

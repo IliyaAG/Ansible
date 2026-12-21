@@ -1,0 +1,10 @@
+---
+- name: Prepare
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Create a test user
+      ansible.builtin.user:
+        name: tester
+        create_home: true

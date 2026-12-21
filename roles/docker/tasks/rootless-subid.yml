@@ -1,0 +1,31 @@
+---
+- name: "Read {{ __subid_file }}"
+  ansible.builtin.slurp:
+    src: "{{ __subid_file }}"
+  register: __subid_raw
+  failed_when: false
+
+- name: "Add a subordinate ID range: {{ __rl_name ~ ' in ' ~ __subid_file }}"
+  ansible.builtin.lineinfile:
+    path: "{{ __subid_file }}"
+    line: "{{ __rl_name }}:{{ __start }}:{{ __count }}"
+    regexp: "{{ '^' ~ (__rl_name | regex_escape) ~ ':' if __docker_rootless_user.subid_start is defined else omit }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  when: >-
+    __docker_rootless_user.subid_start is defined
+    or (__lines | select('match', '^(' ~ (__rl_name | regex_escape) ~ '|' ~ __rl_uid ~ '):') | list | length == 0)
+  vars:
+    __lines: "{{ (__subid_raw.content | default('') | b64decode).splitlines() }}"
+    __count: "{{ __docker_rootless_user.subid_count | default(docker_rootless_subid_count) }}"
+    __ranges: "{{ __lines | select('match', '^[^#:]+:[0-9]+:[0-9]+$') | list }}"
+    __range_starts: >-
+      {{ __ranges | map('split', ':') | map(attribute='1') | map('int') | list }}
+    __range_counts: >-
+      {{ __ranges | map('split', ':') | map(attribute='2') | map('int') | list }}
+    # Next free range: after the highest range in the file, never below 100000
+    __start: >-
+      {{ __docker_rootless_user.subid_start
+         | default(([100000] + (__range_starts | zip(__range_counts) | map('sum') | list)) | max) }}

@@ -1,0 +1,118 @@
+---
+argument_specs:
+  main:
+    short_description: Install and manage Docker Engine
+    description:
+      - Installs Docker Engine from the official repository, an internal mirror, an offline bundle or static binaries.
+      - Configures daemon.json, systemd drop-ins, TLS, registry logins and rootless daemons; upgrades and uninstalls.
+      - All options are documented in defaults/main.yml and README.md; only the main ones are validated here.
+    options:
+      docker_state:
+        type: str
+        choices: [present, latest, absent]
+        default: present
+        description: Install/pin, upgrade to newest, or remove.
+      docker_mode:
+        type: str
+        choices: [rootful, rootless, both]
+        default: rootful
+        description: System daemon, per-user rootless daemons, or both.
+      docker_install_method:
+        type: str
+        choices: [repository, offline, binary]
+        default: repository
+        description: Where Docker comes from.
+      docker_repo_mode:
+        type: str
+        choices: [official, mirror, none]
+        default: official
+        description: Official repository, internal mirror, or repositories already configured on the host.
+      docker_repo_channel:
+        type: str
+        choices: [stable, test]
+        default: stable
+        description: Repository channel.
+      docker_version:
+        type: str
+        default: ""
+        description: Docker Engine version to pin, e.g. "29.1.3". Empty means newest.
+      docker_containerd_version:
+        type: str
+        default: ""
+        description: containerd.io version to pin.
+      docker_allow_downgrade:
+        type: bool
+        default: false
+        description: Allow installing an older docker_version than the installed one.
+      docker_hold_packages:
+        type: bool
+        default: true
+        description: Lock package versions against unattended upgrades.
+      docker_repo_mirror_url:
+        type: str
+        default: ""
+        description: Base URL of the internal mirror (docker_repo_mode=mirror).
+      docker_repo_username:
+        type: str
+        default: ""
+        description: Repository user (use Vault).
+      docker_repo_password:
+        type: str
+        default: ""
+        no_log: true
+        description: Repository password (use Vault).
+      docker_offline_bundle_src:
+        type: str
+        default: ""
+        description: Directory or archive of packages for docker_install_method=offline.
+      docker_registry_mirrors:
+        type: list
+        elements: str
+        default: []
+        description: daemon.json registry-mirrors.
+      docker_insecure_registries:
+        type: list
+        elements: str
+        default: []
+        description: daemon.json insecure-registries.
+      docker_daemon_config:
+        type: dict
+        default: {}
+        description: Free-form daemon.json keys, deep-merged last.
+      docker_config_change_action:
+        type: str
+        choices: [restart, reload, none]
+        default: restart
+        description: What a configuration change triggers on the system daemon.
+      docker_users:
+        type: list
+        elements: str
+        default: []
+        description: Users added to the docker group.
+      docker_registry_auths:
+        type: list
+        elements: dict
+        default: []
+        description: Registry credentials written to ~/.docker/config.json.
+      docker_rootless_users:
+        type: list
+        elements: raw
+        default: []
+        description: Users that get a rootless daemon (names or dicts).
+      docker_tls_enabled:
+        type: bool
+        default: false
+        description: Enable TLS on the daemon's TCP socket.
+      docker_tls_key:
+        type: str
+        default: ""
+        no_log: true
+        description: PEM private key of the daemon (use Vault).
+      docker_uninstall_purge:
+        type: bool
+        default: false
+        description: On docker_state=absent, also delete images, containers, volumes and configuration.
+      docker_no_log:
+        type: bool
+        default: true
+        description: Hide secrets from Ansible output.

@@ -1,0 +1,13 @@
+# Minimal systemd image for testing (built by molecule from a plain distro image)
+FROM {{ item.image }}
+ENV container=docker
+{% if 'rocky' in item.image or 'alma' in item.image or 'fedora' in item.image %}
+RUN dnf -y install systemd python3 sudo procps-ng iproute && dnf clean all
+{% else %}
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv python3 python3-apt sudo procps iproute2 ca-certificates dbus \
+    && rm -rf /var/lib/apt/lists/*
+{% endif %}
+RUN rm -f /lib/systemd/system/multi-user.target.wants/getty* /etc/systemd/system/*.wants/getty* || true
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

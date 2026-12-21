@@ -1,0 +1,97 @@
+---
+- name: Trust the mirror CA
+  ansible.builtin.include_tasks: repo-ca.yml
+  when: docker_repo_ca_cert_content | length > 0
+
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates]
+    state: present
+
+- name: Create the apt keyrings directory
+  ansible.builtin.file:
+    path: "{{ __docker_apt_keyring | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the repository GPG key from content
+  ansible.builtin.copy:
+    content: "{{ docker_repo_gpg_key_content }}"
+    dest: "{{ __docker_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: __docker_repo_key_content
+  when: docker_repo_gpg_check | bool and docker_repo_gpg_key_content | length > 0
+
+- name: Download the repository GPG key
+  ansible.builtin.get_url:
+    url: "{{ docker_repo_gpg_key_url }}"
+    dest: "{{ __docker_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+    url_username: "{{ docker_repo_username | default(omit, true) }}"
+    url_password: "{{ docker_repo_password | default(omit, true) }}"
+    force_basic_auth: "{{ docker_repo_username | length > 0 }}"
+    validate_certs: "{{ docker_repo_validate_certs }}"
+  environment: "{{ {'https_proxy': docker_repo_proxy, 'http_proxy': docker_repo_proxy} if docker_repo_proxy | length > 0 else {} }}"
+  register: __docker_repo_key_url
+  when: docker_repo_gpg_check | bool and docker_repo_gpg_key_content | length == 0
+  no_log: "{{ docker_no_log }}"
+
+- name: Remove legacy Docker apt sources
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ __docker_apt_legacy_sources }}"
+  register: __docker_repo_legacy
+  when: docker_repo_cleanup_legacy | bool
+
+- name: Configure credentials for the repository
+  ansible.builtin.template:
+    src: apt-auth.conf.j2
+    dest: /etc/apt/auth.conf.d/docker.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: __docker_repo_auth
+  when: docker_repo_username | length > 0
+  no_log: "{{ docker_no_log }}"
+
+- name: Configure the proxy for the repository
+  ansible.builtin.copy:
+    content: |
+      // Managed by Ansible (docker role)
+      Acquire::http::Proxy::{{ docker_apt_repo_url | urlsplit('hostname') }} "{{ docker_repo_proxy }}";
+      Acquire::https::Proxy::{{ docker_apt_repo_url | urlsplit('hostname') }} "{{ docker_repo_proxy }}";
+    dest: /etc/apt/apt.conf.d/90docker-proxy
+    owner: root
+    group: root
+    mode: "0600"
+  when: docker_repo_proxy | length > 0
+  no_log: "{{ docker_no_log }}"
+
+- name: Remove the repository proxy configuration
+  ansible.builtin.file:
+    path: /etc/apt/apt.conf.d/90docker-proxy
+    state: absent
+  when: docker_repo_proxy | length == 0
+
+- name: Add the Docker apt repository
+  ansible.builtin.template:
+    src: docker.sources.j2
+    dest: "{{ __docker_apt_sources_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: __docker_repo_file
+
+- name: Remember whether the package cache must be refreshed
+  ansible.builtin.set_fact:
+    __docker_repo_changed: >-
+      {{ (__docker_repo_file is changed) or (__docker_repo_key_content is changed)
+         or (__docker_repo_key_url is changed) or (__docker_repo_auth is changed) }}

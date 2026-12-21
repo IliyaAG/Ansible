@@ -1,0 +1,82 @@
+---
+- name: Check that the operating system is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['os_family'] in __docker_supported_os_families
+      - docker_install_method == 'binary' or ansible_facts['os_family'] in __docker_supported_os_families
+    fail_msg: >-
+      {{ ansible_facts['distribution'] }} ({{ ansible_facts['os_family'] }}) is not supported.
+      Supported families: {{ __docker_supported_os_families | join(', ') }}.
+    quiet: true
+
+- name: Check the role options
+  ansible.builtin.assert:
+    that:
+      - docker_state in ['present', 'latest', 'absent']
+      - docker_mode in ['rootful', 'rootless', 'both']
+      - docker_install_method in ['repository', 'offline', 'binary']
+      - docker_repo_mode in ['official', 'mirror', 'none']
+      - docker_repo_channel in ['stable', 'test']
+      - docker_config_change_action in ['restart', 'reload', 'none']
+      - docker_version is string
+      - docker_version | length == 0 or docker_version is match('^[0-9]+\.[0-9]+(\.[0-9]+)?([.~+-].*)?$')
+      - docker_users is sequence and docker_users is not string
+      - docker_rootless_users is sequence and docker_rootless_users is not string
+      - docker_registry_auths is sequence and docker_registry_auths is not string
+      - docker_daemon_config is mapping
+    fail_msg: "Invalid role option; see defaults/main.yml for the allowed values."
+    quiet: true
+
+- name: Check repository options
+  ansible.builtin.assert:
+    that:
+      - docker_repo_mode != 'mirror' or docker_repo_mirror_url | length > 0
+    fail_msg: "docker_repo_mode=mirror needs docker_repo_mirror_url."
+    quiet: true
+  when: docker_install_method == 'repository' and docker_state != 'absent'
+
+- name: Check offline options
+  ansible.builtin.assert:
+    that:
+      - docker_offline_bundle_src | length > 0
+    fail_msg: "docker_install_method=offline needs docker_offline_bundle_src (directory or .tar.gz of packages)."
+    quiet: true
+  when: docker_install_method == 'offline' and docker_state != 'absent'
+
+- name: Check binary options
+  ansible.builtin.assert:
+    that:
+      - docker_version | length > 0 or docker_binary_src | length > 0
+      - docker_state != 'latest'
+    fail_msg: "docker_install_method=binary needs docker_version (or docker_binary_src) and does not support docker_state=latest."
+    quiet: true
+  when: docker_install_method == 'binary' and docker_state != 'absent'
+
+- name: Check rootless options
+  ansible.builtin.assert:
+    that:
+      - docker_rootless_users | length > 0
+    fail_msg: "docker_mode={{ docker_mode }} needs at least one user in docker_rootless_users."
+    quiet: true
+  when: docker_mode in ['rootless', 'both'] and docker_state != 'absent'
+
+- name: Check that systemd manages the host
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: >-
+      The service manager is {{ ansible_facts['service_mgr'] }}. This role needs systemd,
+      or set docker_service_manage=false (and do not use rootless mode).
+    quiet: true
+  when: docker_service_manage | bool or docker_mode != 'rootful'
+
+- name: Check TLS options
+  ansible.builtin.assert:
+    that:
+      - docker_tls_ca_cert | length > 0
+      - docker_tls_cert | length > 0
+      - docker_tls_key | length > 0
+    fail_msg: "docker_tls_enabled needs docker_tls_ca_cert, docker_tls_cert and docker_tls_key."
+    quiet: true
+  when: docker_tls_enabled | bool and docker_state != 'absent'
+  no_log: "{{ docker_no_log }}"

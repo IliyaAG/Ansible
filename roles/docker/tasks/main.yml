@@ -1,2 +1,69 @@
 ---
-# tasks file for docker
+- name: Gather the facts this role needs
+  ansible.builtin.setup:
+    gather_subset: [min]
+  when: ansible_facts['os_family'] is not defined or ansible_facts['architecture'] is not defined
+
+- name: Load OS family variables
+  ansible.builtin.include_vars: "{{ ansible_facts['os_family'] }}.yml"
+  when: ansible_facts['os_family'] in __docker_supported_os_families
+
+- name: Validate input
+  ansible.builtin.import_tasks: assert.yml
+  tags: [docker, docker_assert]
+
+- name: Uninstall Docker
+  ansible.builtin.include_tasks:
+    file: uninstall.yml
+    apply:
+      tags: [docker, docker_uninstall]
+  when: docker_state == 'absent'
+  tags: [docker, docker_uninstall]
+
+- name: Install and configure Docker
+  when: docker_state != 'absent'
+  block:
+    - name: Install Docker
+      ansible.builtin.include_tasks:
+        file: "install-{{ docker_install_method }}.yml"
+        apply:
+          tags: [docker, docker_install]
+      tags: [docker, docker_install]
+
+    - name: Configure Docker
+      ansible.builtin.include_tasks:
+        file: configure.yml
+        apply:
+          tags: [docker, docker_config]
+      tags: [docker, docker_config]
+
+    - name: Manage the system service
+      ansible.builtin.include_tasks:
+        file: service.yml
+        apply:
+          tags: [docker, docker_service]
+      tags: [docker, docker_service]
+
+    - name: Manage docker group members
+      ansible.builtin.include_tasks:
+        file: users.yml
+        apply:
+          tags: [docker, docker_users]
+      when: docker_users | length > 0 and docker_mode != 'rootless'
+      tags: [docker, docker_users]
+
+    - name: Set up rootless daemons
+      ansible.builtin.include_tasks:
+        file: rootless.yml
+        apply:
+          tags: [docker, docker_rootless]
+      when: docker_mode in ['rootless', 'both']
+      tags: [docker, docker_rootless]
+
+    - name: Manage registry logins
+      ansible.builtin.include_tasks:
+        file: registry-auth.yml
+        apply:
+          tags: [docker, docker_registry_auth]
+      when: docker_registry_auths | length > 0
+      tags: [docker, docker_registry_auth]

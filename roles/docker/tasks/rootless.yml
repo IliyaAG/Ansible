@@ -1,0 +1,112 @@
+---
+- name: Reset the rootless user list
+  ansible.builtin.set_fact:
+    __docker_rootless_users: []
+
+- name: Normalise the rootless user list (names or dicts)
+  ansible.builtin.set_fact:
+    __docker_rootless_users: "{{ __docker_rootless_users + [item if item is mapping else {'name': item}] }}"
+  loop: "{{ docker_rootless_users }}"
+
+- name: Install rootless prerequisites (apt)
+  ansible.builtin.apt:
+    name: "{{ docker_rootless_prerequisite_packages + ['acl'] }}"
+    state: present
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Install rootless prerequisites (dnf)
+  ansible.builtin.dnf:
+    name: "{{ docker_rootless_prerequisite_packages + ['acl'] }}"
+    state: present
+    disablerepo: "{{ '*' if docker_install_method == 'offline' else omit }}"
+    enablerepo: "{{ 'docker-ce-offline' if docker_install_method == 'offline' else omit }}"
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Persist kernel modules needed by rootless networking
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (docker role)
+      {{ docker_rootless_kernel_modules | join('\n') }}
+    dest: /etc/modules-load.d/docker-rootless.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: not docker_rootless_skip_iptables | bool and docker_rootless_kernel_modules | length > 0
+
+- name: Load kernel modules needed by rootless networking
+  ansible.builtin.command: "modprobe {{ item }}"
+  loop: "{{ docker_rootless_kernel_modules }}"
+  register: __docker_modprobe
+  changed_when: false
+  failed_when: false
+  when: not docker_rootless_skip_iptables | bool
+
+- name: Allow rootlesskit to create user namespaces (Ubuntu AppArmor)
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (docker role)
+      abi <abi/4.0>,
+      include <tunables/global>
+
+      "{{ __docker_rootlesskit }}" flags=(unconfined) {
+        userns,
+
+        include if exists <local/{{ __docker_rootlesskit | regex_replace('^/', '') | replace('/', '.') }}>
+      }
+    dest: "/etc/apparmor.d/{{ __docker_rootlesskit | regex_replace('^/', '') | replace('/', '.') }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: __docker_apparmor_profile
+  when:
+    - docker_rootless_apparmor_profile | bool
+    - ansible_facts['distribution'] == 'Ubuntu'
+    - ansible_facts['distribution_version'] is version('23.10', '>=')
+    - (ansible_facts['apparmor']['status'] | default('disabled')) == 'enabled'
+  vars:
+    __docker_rootlesskit: "{{ docker_binary_install_dir if docker_install_method == 'binary' else '/usr/bin' }}/rootlesskit"
+
+- name: Reload AppArmor  # noqa: no-handler (needed before the setup tool runs)
+  ansible.builtin.systemd_service:
+    name: apparmor
+    state: reloaded
+  when: __docker_apparmor_profile is changed
+
+- name: Set the lowest unprivileged port
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (docker role)
+      net.ipv4.ip_unprivileged_port_start = {{ docker_rootless_unprivileged_port_start }}
+    dest: /etc/sysctl.d/90-docker-rootless.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: __docker_rootless_sysctl
+  when: docker_rootless_unprivileged_port_start | string | length > 0
+
+- name: Apply the sysctl setting  # noqa: no-handler (needed before the setup tool runs)
+  ansible.builtin.command: "sysctl -w net.ipv4.ip_unprivileged_port_start={{ docker_rootless_unprivileged_port_start }}"
+  changed_when: true
+  when: __docker_rootless_sysctl is changed
+
+- name: Create rootless users
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    shell: "{{ item.shell | default('/bin/bash') }}"
+    create_home: true
+    state: present
+  loop: "{{ __docker_rootless_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: docker_rootless_create_users | bool
+
+- name: Read user accounts
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Set up each rootless user
+  ansible.builtin.include_tasks: rootless-user.yml
+  loop: "{{ __docker_rootless_users }}"
+  loop_control:
+    loop_var: __docker_rootless_user
+    label: "{{ __docker_rootless_user.name }}"

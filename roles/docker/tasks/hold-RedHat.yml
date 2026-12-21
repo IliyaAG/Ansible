@@ -1,0 +1,45 @@
+---
+- name: Install the dnf versionlock plugin
+  ansible.builtin.dnf:
+    name: "{{ __docker_versionlock_package }}"
+    state: present
+    disablerepo: "{{ '*' if docker_install_method == 'offline' else omit }}"
+    enablerepo: "{{ 'docker-ce-offline' if docker_install_method == 'offline' else omit }}"
+  when:
+    - docker_hold_packages | bool
+    - ansible_facts['pkg_mgr'] != 'dnf5'
+
+- name: Read installed package versions
+  ansible.builtin.package_facts:
+    manager: rpm
+
+- name: Read current version locks
+  ansible.builtin.command: dnf -q versionlock list
+  register: __docker_versionlock_list
+  changed_when: false
+  failed_when: false
+
+- name: Lock Docker package versions (dnf versionlock)
+  ansible.builtin.shell: |
+    dnf -q versionlock delete {{ item.name }} >/dev/null 2>&1 || true
+    dnf -q versionlock add {{ item.name }}-{{ __evr }}
+  loop: >-
+    {{ __docker_package_names | select('in', ansible_facts.packages)
+       | map('extract', ansible_facts.packages) | map('first') | list }}
+  loop_control:
+    label: "{{ item.name }}-{{ __evr }}"
+  when:
+    - docker_hold_packages | bool
+    - (item.name ~ '-' ~ __evr) not in __docker_versionlock_list.stdout
+    - ('evr = ' ~ __evr) not in __docker_versionlock_list.stdout
+  changed_when: true
+  vars:
+    __evr: "{{ item.epoch | default(0, true) }}:{{ item.version }}-{{ item.release }}"
+
+- name: Unlock Docker package versions
+  ansible.builtin.command: "dnf -q versionlock delete {{ item }}"
+  loop: "{{ __docker_package_names }}"
+  when:
+    - not docker_hold_packages | bool
+    - item in __docker_versionlock_list.stdout
+  changed_when: true

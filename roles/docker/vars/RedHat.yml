@@ -1,0 +1,29 @@
+---
+__docker_conflicting_packages:
+  - docker
+  - docker-client
+  - docker-client-latest
+  - docker-common
+  - docker-latest
+  - docker-latest-logrotate
+  - docker-logrotate
+  - docker-engine
+  - docker-selinux
+  - docker-engine-selinux
+  - podman-docker
+  - runc
+
+__docker_rootless_packages:
+  - shadow-utils
+  - fuse-overlayfs
+  - slirp4netns
+  - iptables
+
+# dnf: "name-<version>" (NEV form, epoch and release optional)
+__docker_pkg_version_sep: "-"
+__docker_pkg_version_glob: ""
+__docker_pkg_epoch: ""
+
+__docker_yum_repo_file: /etc/yum.repos.d/docker-ce.repo
+__docker_rpm_gpg_key: /etc/pki/rpm-gpg/RPM-GPG-KEY-docker-ce
+__docker_versionlock_package: python3-dnf-plugin-versionlock

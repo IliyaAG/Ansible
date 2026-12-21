@@ -1,0 +1,46 @@
+---
+- name: "Create ~/.docker for {{ __docker_auth_user }}"
+  ansible.builtin.file:
+    path: "{{ __home }}/.docker"
+    state: directory
+    owner: "{{ __docker_auth_user }}"
+    group: "{{ ansible_facts.getent_passwd[__docker_auth_user][2] }}"
+    mode: "0700"
+  vars:
+    __home: "{{ ansible_facts.getent_passwd[__docker_auth_user][4] }}"
+
+- name: "Read the current ~/.docker/config.json of {{ __docker_auth_user }}"
+  ansible.builtin.slurp:
+    src: "{{ ansible_facts.getent_passwd[__docker_auth_user][4] }}/.docker/config.json"
+  register: __docker_auth_current
+  failed_when: false
+  no_log: "{{ docker_no_log }}"
+
+- name: Start from the current client configuration
+  ansible.builtin.set_fact:
+    __docker_auth_config: >-
+      {{ (__docker_auth_current.content | b64decode | from_json)
+         if (__docker_auth_current.content is defined) else {} }}
+  no_log: "{{ docker_no_log }}"
+
+- name: Add or remove registry credentials
+  ansible.builtin.set_fact:
+    __docker_auth_config: >-
+      {{ __docker_auth_config | combine({'auths': {item.registry: {'auth': (item.username ~ ':' ~ item.password) | b64encode}}}, recursive=True)
+         if (item.state | default('present')) == 'present'
+         else __docker_auth_config | combine({'auths': (__docker_auth_config.auths | default({}) | dict2items
+                                                       | rejectattr('key', 'equalto', item.registry) | items2dict)}) }}
+  loop: "{{ docker_registry_auths }}"
+  loop_control:
+    label: "{{ item.registry }}"
+  when: __docker_auth_user in (item.users | default(docker_registry_auth_users))
+  no_log: "{{ docker_no_log }}"
+
+- name: "Write ~/.docker/config.json for {{ __docker_auth_user }}"
+  ansible.builtin.copy:
+    content: "{{ __docker_auth_config | to_nice_json(indent=2) }}\n"
+    dest: "{{ ansible_facts.getent_passwd[__docker_auth_user][4] }}/.docker/config.json"
+    owner: "{{ __docker_auth_user }}"
+    group: "{{ ansible_facts.getent_passwd[__docker_auth_user][2] }}"
+    mode: "0600"
+  no_log: "{{ docker_no_log }}"

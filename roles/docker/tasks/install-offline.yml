@@ -1,0 +1,148 @@
+---
+- name: Remove conflicting distribution packages
+  ansible.builtin.package:
+    name: "{{ docker_conflicting_packages }}"
+    state: absent
+  when: docker_remove_conflicting_packages | bool
+
+- name: Create the offline package directory
+  ansible.builtin.file:
+    path: "{{ docker_offline_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Unpack the offline bundle (archive)
+  ansible.builtin.unarchive:
+    src: "{{ docker_offline_bundle_src }}"
+    dest: "{{ docker_offline_dir }}"
+    remote_src: "{{ docker_offline_bundle_remote_src }}"
+    owner: root
+    group: root
+  register: __docker_offline_unpack
+  when: docker_offline_bundle_src is search('\.(tar\.gz|tgz|tar|tar\.xz|zip)$')
+
+- name: Copy the offline bundle (directory)
+  ansible.builtin.copy:
+    src: "{{ docker_offline_bundle_src | regex_replace('/?$', '/') }}"
+    dest: "{{ docker_offline_dir }}/"
+    remote_src: "{{ docker_offline_bundle_remote_src }}"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  register: __docker_offline_copy
+  when: docker_offline_bundle_src is not search('\.(tar\.gz|tgz|tar|tar\.xz|zip)$')
+
+- name: Find the bundle root (the directory that holds the packages)
+  ansible.builtin.find:
+    paths: "{{ docker_offline_dir }}"
+    patterns: ["repomd.xml", "Packages", "Packages.gz", "*.deb", "*.rpm"]
+    recurse: true
+  register: __docker_offline_files
+
+- name: Fail when the bundle holds no packages
+  ansible.builtin.fail:
+    msg: "No .deb/.rpm packages found under {{ docker_offline_dir }} (from {{ docker_offline_bundle_src }})."
+  when: >-
+    __docker_offline_files.files | map(attribute='path')
+    | select('search', '\.(deb|rpm)$') | list | length == 0
+
+- name: Work out the offline install mode
+  ansible.builtin.set_fact:
+    __docker_offline_repo_root: >-
+      {{ (__meta | first | dirname | regex_replace('/repodata$', '')) if __meta | length > 0 else '' }}
+    __docker_offline_package_files: >-
+      {{ __docker_offline_files.files | map(attribute='path') | select('search', '\.(deb|rpm)$') | sort }}
+    __docker_repo_changed: "{{ (__docker_offline_unpack is changed) or (__docker_offline_copy is changed) }}"
+  vars:
+    __meta: >-
+      {{ __docker_offline_files.files | map(attribute='path')
+         | select('search', '/(repodata/repomd\.xml|Packages|Packages\.gz)$') | sort }}
+
+# ---- Bundle with repository metadata: local repo, then the normal package flow ----
+- name: Configure the local offline repository
+  when: __docker_offline_repo_root | length > 0
+  block:
+    - name: Add the local apt repository
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (docker role): offline bundle
+          Types: deb
+          URIs: file://{{ __docker_offline_repo_root }}
+          Suites: ./
+          Trusted: yes
+        dest: /etc/apt/sources.list.d/docker-offline.sources
+        owner: root
+        group: root
+        mode: "0644"
+      register: __docker_offline_apt_repo
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Add the local yum repository
+      ansible.builtin.yum_repository:
+        name: docker-ce-offline
+        description: Docker CE offline bundle (managed by Ansible)
+        file: docker-ce-offline
+        baseurl: "file://{{ __docker_offline_repo_root }}"
+        enabled: true
+        gpgcheck: false
+      register: __docker_offline_yum_repo
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Refresh the package cache next
+      ansible.builtin.set_fact:
+        __docker_repo_changed: >-
+          {{ __docker_repo_changed or (__docker_offline_apt_repo is changed) or (__docker_offline_yum_repo is changed) }}
+
+    - name: Refresh only the offline repository index (other repositories may be unreachable)
+      ansible.builtin.command:
+        argv:
+          - apt-get
+          - update
+          - -o
+          - Dir::Etc::sourcelist=/etc/apt/sources.list.d/docker-offline.sources
+          - -o
+          - Dir::Etc::sourceparts=-
+          - -o
+          - APT::Get::List-Cleanup=0
+      changed_when: true
+      when: ansible_facts['os_family'] == 'Debian' and __docker_repo_changed | bool
+
+    - name: Install the Docker packages from the local repository
+      ansible.builtin.include_tasks: packages.yml
+
+# ---- Plain directory of packages: install them all in one transaction ----
+- name: Install every package of the bundle
+  when: __docker_offline_repo_root | length == 0
+  block:
+    - name: Install bundle packages (dnf)
+      ansible.builtin.dnf:
+        name: "{{ __docker_offline_package_files }}"
+        state: present
+        disable_gpg_check: true
+        disable_plugin: [versionlock]
+        allow_downgrade: "{{ docker_allow_downgrade }}"
+      when: ansible_facts['os_family'] == 'RedHat'
+      notify: docker restart required
+
+    - name: Install bundle packages (apt)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['apt-get', 'install', '-y', '--no-download', '--allow-change-held-packages']
+             + (['--allow-downgrades'] if docker_allow_downgrade else [])
+             + __docker_offline_package_files }}
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      register: __docker_offline_apt
+      changed_when: __docker_offline_apt.stdout is not search('0 upgraded, 0 newly installed, 0 to remove')
+      when: ansible_facts['os_family'] == 'Debian'
+      notify: docker restart required
+
+    - name: Set the package names for version locking
+      ansible.builtin.set_fact:
+        __docker_package_names: "{{ __docker_all_package_names }}"
+
+    - name: Lock or unlock the Docker package versions
+      ansible.builtin.include_tasks: "hold-{{ ansible_facts['os_family'] }}.yml"

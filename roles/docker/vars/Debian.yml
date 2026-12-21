@@ -1,0 +1,28 @@
+---
+__docker_conflicting_packages:
+  - docker.io
+  - docker-doc
+  - docker-compose
+  - docker-compose-v2
+  - podman-docker
+  - containerd
+  - runc
+
+__docker_rootless_packages:
+  - uidmap
+  - dbus-user-session
+  - slirp4netns
+  - fuse-overlayfs
+  - iptables
+
+# apt: "name=<epoch>:<version>*"
+__docker_pkg_version_sep: "="
+__docker_pkg_version_glob: "*"
+__docker_pkg_epoch: "5:"
+
+__docker_apt_keyring: /etc/apt/keyrings/docker.asc
+__docker_apt_sources_file: /etc/apt/sources.list.d/docker.sources
+__docker_apt_legacy_sources:
+  - /etc/apt/sources.list.d/docker.list
+  - /etc/apt/sources.list.d/docker-ce.list
+  - /etc/apt/sources.list.d/download_docker_com_linux_{{ docker_repo_distribution }}.list

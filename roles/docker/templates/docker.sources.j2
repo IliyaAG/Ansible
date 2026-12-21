@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+Types: deb
+URIs: {{ docker_apt_repo_url }}
+Suites: {{ docker_apt_suite }}
+Components: {{ docker_repo_channel }}
+Architectures: {{ docker_apt_arch }}
+{% if docker_repo_gpg_check %}
+Signed-By: {{ __docker_apt_keyring }}
+{% else %}
+Trusted: yes
+{% endif %}

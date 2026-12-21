@@ -1,0 +1,94 @@
+---
+- name: Build the effective daemon.json
+  ansible.builtin.set_fact:
+    docker_daemon_config_effective: >-
+      {{ (__docker_daemon_config_convenience | dict2items
+          | rejectattr('value', 'none')
+          | rejectattr('value', 'equalto', '')
+          | rejectattr('value', 'equalto', [])
+          | rejectattr('value', 'equalto', {})
+          | items2dict)
+         | combine(__docker_daemon_config_tls if docker_tls_enabled | bool else {})
+         | combine(docker_daemon_config, recursive=True)
+         | combine(__layers, recursive=True) }}
+  vars:
+    __layers: >-
+      {{ ([{}] + query('ansible.builtin.vars', *(query('ansible.builtin.varnames', '^docker_daemon_config__.+') | sort)))
+         | combine(recursive=True) }}
+
+- name: Create the Docker configuration directory
+  ansible.builtin.file:
+    path: "{{ docker_daemon_config_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the TLS directory
+  ansible.builtin.file:
+    path: "{{ docker_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: docker_tls_enabled | bool
+
+- name: Install TLS certificates for the daemon
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ docker_tls_dir }}/{{ item.file }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {file: ca.pem, content: "{{ docker_tls_ca_cert }}", mode: "0644"}
+    - {file: server-cert.pem, content: "{{ docker_tls_cert }}", mode: "0644"}
+    - {file: server-key.pem, content: "{{ docker_tls_key }}", mode: "0600"}
+  loop_control:
+    label: "{{ item.file }}"
+  when: docker_tls_enabled | bool
+  notify: docker restart required
+  no_log: "{{ docker_no_log }}"
+
+- name: Check whether dockerd can validate configuration files
+  ansible.builtin.command: "{{ __docker_dockerd_path }} --version"
+  register: __docker_dockerd_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: docker_daemon_config_validate | bool
+
+- name: Write daemon.json
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: "{{ docker_daemon_config_dir }}/daemon.json"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ (__docker_dockerd_path ~ ' --validate --config-file=%s') if __can_validate else omit }}"
+  vars:
+    __can_validate: >-
+      {{ docker_daemon_config_validate | bool
+         and (__docker_dockerd_version.rc | default(1)) == 0
+         and (__docker_dockerd_version.stdout | regex_search('[0-9]+[.][0-9]+') | default('0', true))
+             is version('23.0', '>=') }}
+  when: docker_daemon_config_manage | bool and docker_mode != 'rootless'
+  notify: docker restart
+
+- name: Manage docker.service drop-ins
+  ansible.builtin.include_tasks: systemd-dropins.yml
+  when: docker_service_manage | bool
+
+- name: Link docker-compose to the compose plugin
+  ansible.builtin.file:
+    src: "{{ __docker_cli_plugins_dir }}/docker-compose"
+    dest: /usr/local/bin/docker-compose
+    state: link
+    force: true
+  when: docker_compose_standalone_link | bool and docker_install_compose_plugin | bool
+
+- name: Remove the docker-compose link
+  ansible.builtin.file:
+    path: /usr/local/bin/docker-compose
+    state: absent
+  when: not (docker_compose_standalone_link | bool and docker_install_compose_plugin | bool)

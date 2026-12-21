@@ -1,0 +1,13 @@
+---
+- name: Remove conflicting distribution packages
+  ansible.builtin.package:
+    name: "{{ docker_conflicting_packages }}"
+    state: absent
+  when: docker_remove_conflicting_packages | bool
+
+- name: Configure the Docker package repository
+  ansible.builtin.include_tasks: "repo-{{ ansible_facts['os_family'] }}.yml"
+  when: docker_repo_mode != 'none'
+
+- name: Install the Docker packages
+  ansible.builtin.include_tasks: packages.yml

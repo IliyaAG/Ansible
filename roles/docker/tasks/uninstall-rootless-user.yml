@@ -1,0 +1,39 @@
+---
+- name: Set facts for the rootless user
+  ansible.builtin.set_fact:
+    __rl_name: "{{ __docker_rootless_user_raw.name | default(__docker_rootless_user_raw) }}"
+    __rl_uid: "{{ ansible_facts.getent_passwd[__docker_rootless_user_raw.name | default(__docker_rootless_user_raw)][1] }}"
+    __rl_home: "{{ ansible_facts.getent_passwd[__docker_rootless_user_raw.name | default(__docker_rootless_user_raw)][4] }}"
+    __rl_bin: "{{ docker_binary_install_dir if docker_install_method == 'binary' else '/usr/bin' }}"
+
+- name: Check for the rootless unit
+  ansible.builtin.stat:
+    path: "{{ __rl_home }}/.config/systemd/user/docker.service"
+  register: __rl_unit
+
+- name: "Uninstall the rootless daemon of {{ __rl_name }}"
+  ansible.builtin.command:
+    argv: ["{{ __rl_bin }}/dockerd-rootless-setuptool.sh", "uninstall", "-f", "--skip-iptables"]
+    removes: "{{ __rl_home }}/.config/systemd/user/docker.service"
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: &rl_env
+    XDG_RUNTIME_DIR: "/run/user/{{ __rl_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __rl_uid }}/bus"
+    PATH: "{{ __rl_bin }}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  when: __rl_unit.stat.exists
+
+- name: "Delete rootless data (docker_uninstall_purge): {{ __rl_name }}"
+  ansible.builtin.command:
+    argv: ["{{ __rl_bin }}/rootlesskit", "rm", "-rf", "{{ __rl_home }}/.local/share/docker"]
+    removes: "{{ __rl_home }}/.local/share/docker"
+  become: true
+  become_user: "{{ __rl_name }}"
+  environment: *rl_env
+  when: docker_uninstall_purge | bool
+
+- name: Remove rootless client configuration
+  ansible.builtin.file:
+    path: "{{ __rl_home }}/.config/docker"
+    state: absent
+  when: docker_uninstall_purge | bool

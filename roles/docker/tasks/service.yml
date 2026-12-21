@@ -1,0 +1,25 @@
+---
+- name: Apply pending configuration changes (daemon-reload, restart)
+  ansible.builtin.meta: flush_handlers
+
+- name: Manage containerd and docker services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: "{{ docker_service_enabled }}"
+    state: "{{ docker_service_state }}"
+  loop: [containerd.service, docker.socket, docker.service]
+  when: docker_service_manage | bool and docker_mode != 'rootless'
+
+- name: Stop and disable the system daemon (rootless-only mode)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: [docker.socket, docker.service]
+  when: docker_service_manage | bool and docker_mode == 'rootless'
+
+- name: Remove the system Docker socket left behind (rootless-only mode)
+  ansible.builtin.file:
+    path: /var/run/docker.sock
+    state: absent
+  when: docker_service_manage | bool and docker_mode == 'rootless'
