@@ -1,0 +1,12 @@
+---
+# Install / configure / upgrade Docker.
+#   ansible-playbook playbooks/docker.yml --ask-vault-pass
+#   ansible-playbook playbooks/docker.yml --tags docker_config      # only daemon.json & drop-ins
+#   ansible-playbook playbooks/docker.yml -e docker_version=29.10.2 # rolling upgrade
+- name: Docker Engine
+  hosts: docker_hosts
+  become: true
+  serial: "{{ docker_serial | default('25%') }}"
+  max_fail_percentage: 0
+  roles:
+    - role: docker

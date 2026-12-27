@@ -1,0 +1,17 @@
+---
+# Remove Docker. Data is kept unless purge=true.
+#   ansible-playbook playbooks/docker-uninstall.yml -l host1 -e confirm=yes
+#   ansible-playbook playbooks/docker-uninstall.yml -l host1 -e confirm=yes -e purge=true
+- name: Uninstall Docker Engine
+  hosts: docker_hosts
+  become: true
+  pre_tasks:
+    - name: Require explicit confirmation
+      ansible.builtin.assert:
+        that: confirm | default('no') == 'yes'
+        fail_msg: "Add -e confirm=yes to uninstall Docker from {{ ansible_play_hosts | length }} host(s)."
+  roles:
+    - role: docker
+      vars:
+        docker_state: absent
+        docker_uninstall_purge: "{{ purge | default(false) | bool }}"

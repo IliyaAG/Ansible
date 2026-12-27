@@ -1,0 +1,7 @@
+---
+# Host-specific daemon.json keys are merged on top (no need to repeat the group's dict)
+docker_daemon_config__host:
+  data-root: /data/docker
+  default-runtime: nvidia
+  runtimes:
+    nvidia: {path: nvidia-container-runtime, runtimeArgs: []}

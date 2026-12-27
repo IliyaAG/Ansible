@@ -1,0 +1,11 @@
+---
+# Copy to vault.yml, fill in, then encrypt:
+#   ansible-vault encrypt inventories/example/group_vars/docker_hosts/vault.yml
+# Run playbooks with --ask-vault-pass or --vault-password-file ~/.vault_pass
+vault_registry_password: "change-me"
+vault_repo_password: "change-me"
+vault_proxy_password: "change-me"
+vault_docker_tls_key: |
+  -----BEGIN PRIVATE KEY-----
+  ...
+  -----END PRIVATE KEY-----

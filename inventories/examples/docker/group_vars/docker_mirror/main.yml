@@ -1,0 +1,16 @@
+---
+docker_install_method: repository
+docker_repo_mode: mirror
+# Same layout as https://download.docker.com/linux/<distro> (a Nexus/Artifactory proxy repo)
+docker_repo_mirror_url: "https://nexus.example.com/repository/docker-ce-{{ docker_repo_distribution }}"
+docker_repo_username: svc-ansible
+docker_repo_password: "{{ vault_repo_password }}"
+docker_repo_ca_cert_content: "{{ lookup('ansible.builtin.file', 'files/corp-root-ca.pem') }}"
+
+# Pull images through the internal registry
+docker_registry_mirrors: ["https://registry-mirror.example.com"]
+docker_insecure_registries: ["registry.internal:5000"]
+
+# Outbound HTTP for the daemon goes through the corporate proxy
+docker_proxy_https: "http://svc-proxy:{{ vault_proxy_password | urlencode }}@proxy.example.com:3128"
+docker_proxy_no: "localhost,127.0.0.1,.internal,.example.com,10.0.0.0/8"

@@ -1,0 +1,6 @@
+---
+docker_install_method: offline
+# Built with tools/docker/build-offline-bundle.sh (one bundle per OS release and architecture).
+# With mixed OS versions, set this per OS group or in host_vars.
+docker_offline_bundle_src: "{{ playbook_dir }}/../files/offline/docker-29.1.3-ubuntu24.04-amd64.tar.gz"
+docker_insecure_registries: ["registry.secure.internal:5000"]

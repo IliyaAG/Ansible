@@ -93,7 +93,7 @@ docker_repo_cleanup_legacy: true
 # Offline (docker_install_method: offline)
 # A directory or .tar.gz with .deb/.rpm files. If it holds repository metadata
 # (repodata/ or Packages[.gz]), a local repo is created and version pinning works;
-# otherwise all files are installed together. Build one with tools/build-offline-bundle.sh
+# otherwise all files are installed together. Build one with tools/docker/build-offline-bundle.sh
 # -----------------------------------------------------------------------------
 docker_offline_bundle_src: ""          # on the controller, e.g. files/offline/ubuntu-24.04-amd64.tar.gz
 docker_offline_bundle_remote_src: false  # true = docker_offline_bundle_src is already on the target host

@@ -1,0 +1,4 @@
+---
+docker_install_method: repository
+docker_repo_mode: official
+docker_registry_mirrors: ["https://mirror.gcr.io"]
