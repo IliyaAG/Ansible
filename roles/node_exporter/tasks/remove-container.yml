@@ -1,0 +1,23 @@
+---
+# Input: __engine, __keep_runner. Only containers labelled by this role are touched.
+- name: Look for a container of this role
+  ansible.builtin.command:
+    argv:
+      - "{{ __engine }}"
+      - container
+      - inspect
+      - --format
+      - '{% raw %}{{ index .Config.Labels "io.ansible.role" }}/{{ index .Config.Labels "io.ansible.runner" }}{% endraw %}'
+      - "{{ node_exporter_container_name }}"
+  register: __node_exporter_old
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Remove the container
+  ansible.builtin.command: "{{ __engine }} rm -f {{ node_exporter_container_name }}"
+  changed_when: true
+  when:
+    - __node_exporter_old.rc | default(1) == 0
+    - __node_exporter_old.stdout is match('node_exporter/')
+    - __node_exporter_old.stdout != 'node_exporter/' ~ __keep_runner

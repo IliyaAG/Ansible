@@ -1,0 +1,114 @@
+---
+- name: Read the installed version
+  ansible.builtin.command: "{{ __node_exporter_binary_path }} --version"
+  register: __node_exporter_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Decide whether the binary must be replaced
+  ansible.builtin.set_fact:
+    __node_exporter_exec_path: "{{ __node_exporter_binary_path }}"
+    __node_exporter_install_needed: >-
+      {{ node_exporter_force_install | bool
+         or __node_exporter_installed.rc | default(1) != 0
+         or (__node_exporter_installed.stdout | default('') ~ __node_exporter_installed.stderr | default(''))
+            is not search('version ' ~ (node_exporter_version_effective | regex_escape) ~ '[ ,]') }}
+
+- name: Report the pending installation (check mode)
+  ansible.builtin.debug:
+    msg: "node_exporter {{ node_exporter_version_effective }} would be installed from: {{ node_exporter_install_source }}"
+  changed_when: true
+  when: __node_exporter_install_needed and ansible_check_mode
+
+- name: Replace the binary
+  when: __node_exporter_install_needed and not ansible_check_mode
+  block:
+    - name: Create a temporary directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: node_exporter.
+      register: __node_exporter_tmp
+      changed_when: false
+
+    - name: Download the release on the host
+      ansible.builtin.include_tasks: fetch-release.yml
+      when: node_exporter_install_source == 'download'
+
+    - name: Download the release on the controller
+      ansible.builtin.include_tasks:
+        file: fetch-release.yml
+        apply:
+          delegate_to: localhost
+          become: false
+          throttle: 1
+      when: node_exporter_install_source == 'controller_download'
+
+    - name: Set the path of the release file
+      ansible.builtin.set_fact:
+        # On the controller for local and controller_download, on the host otherwise
+        __node_exporter_file: >-
+          {{ node_exporter_binary_src if node_exporter_install_source in ['local', 'remote'] else __node_exporter_fetched }}
+
+    # Python instead of tar/unarchive: minimal images have no tar, but Ansible always needs Python
+    - name: Unpack and stage the new binary
+      when: __node_exporter_file is search('\.(tar\.gz|tgz)$')
+      block:
+        - name: Copy the release to the host
+          ansible.builtin.copy:
+            src: "{{ __node_exporter_file }}"
+            dest: "{{ __node_exporter_tmp.path }}/release.tar.gz"
+            mode: "0600"
+          changed_when: false
+          when: node_exporter_install_source in ['local', 'controller_download']
+
+        - name: Unpack the binary
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_facts['python']['executable'] | default('python3') }}"
+              - -c
+              - |
+                import shutil, sys, tarfile
+                with tarfile.open(sys.argv[1]) as tar:
+                    member = next(m for m in tar if m.isfile() and m.name.split("/")[-1] == "node_exporter")
+                    with open(sys.argv[2], "wb") as out:
+                        shutil.copyfileobj(tar.extractfile(member), out)
+              - "{{ __node_exporter_file if node_exporter_install_source in ['download', 'remote'] else __node_exporter_tmp.path ~ '/release.tar.gz' }}"
+              - "{{ __node_exporter_tmp.path }}/node_exporter"
+          changed_when: false
+
+    # Next to the final path: /tmp is often mounted noexec
+    - name: Stage the new binary
+      ansible.builtin.copy:
+        src: "{{ __node_exporter_tmp.path ~ '/node_exporter' if __is_archive else __node_exporter_file }}"
+        dest: "{{ __node_exporter_binary_path }}.new"
+        remote_src: "{{ __is_archive or node_exporter_install_source == 'remote' }}"
+        owner: root
+        group: root
+        mode: "0755"
+      vars:
+        __is_archive: "{{ __node_exporter_file is search('\\.(tar\\.gz|tgz)$') }}"
+      changed_when: false
+
+    - name: Check that the new binary runs here and has the right version
+      ansible.builtin.command: "{{ __node_exporter_binary_path }}.new --version"
+      register: __node_exporter_new
+      changed_when: false
+      failed_when: >-
+        __node_exporter_new.rc != 0
+        or (__node_exporter_new.stdout ~ __node_exporter_new.stderr)
+           is not search('version ' ~ (node_exporter_version_effective | regex_escape) ~ '[ ,]')
+
+    - name: Install the binary
+      ansible.builtin.command: "mv -f {{ __node_exporter_binary_path }}.new {{ __node_exporter_binary_path }}"
+      changed_when: true
+      notify: node_exporter restart
+  always:
+    - name: Remove temporary files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ __node_exporter_tmp.path | default(__node_exporter_binary_path ~ '.new', true) }}"
+        - "{{ __node_exporter_binary_path }}.new"
+      changed_when: false

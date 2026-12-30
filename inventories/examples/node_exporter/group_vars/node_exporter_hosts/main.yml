@@ -1,0 +1,40 @@
+---
+# Common to every host
+node_exporter_version: "1.13.1"          # pin; change it to upgrade or downgrade
+
+node_exporter_collectors:
+  systemd:
+    unit-include: "(sshd?|docker|containerd|nginx|postgresql.*)\\.service"
+    enable-restarts-metrics: true
+  processes: true
+  # The host has none of these: fewer failed collectors in the metrics
+  infiniband: false
+  zfs: false
+  filesystem:
+    mount-points-exclude: "^/(dev|proc|sys|run|var/lib/(docker|containerd|containers|kubelet)/.+)($|/)"
+  netdev:
+    device-exclude: "^(veth|br-|docker|cali|lo).*"
+
+node_exporter_textfile_metrics:
+  - name: role.prom
+    content: |
+      # HELP node_role Static role of the machine
+      # TYPE node_role gauge
+      node_role{role="{{ node_role | default('generic') }}"} 1
+
+node_exporter_textfile_scripts:
+  - name: reboot_required
+    interval: 15min
+    content: |
+      #!/bin/sh
+      # Debian family: flag file. RedHat family: needs-restarting (dnf-utils)
+      needed=0
+      if [ -e /var/run/reboot-required ]; then needed=1
+      elif command -v needs-restarting >/dev/null 2>&1; then needs-restarting -r >/dev/null 2>&1 || needed=1
+      fi
+      echo "# TYPE node_reboot_required gauge"
+      echo "node_reboot_required $needed"
+
+# Only the Prometheus servers may reach the port (needs an active firewalld or ufw)
+# node_exporter_firewall_manage: true
+# node_exporter_firewall_sources: ["10.0.0.10", "10.0.0.11"]

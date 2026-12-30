@@ -1,0 +1,47 @@
+---
+- name: Compute the fingerprint of the container
+  ansible.builtin.set_fact:
+    __node_exporter_container_hash: >-
+      {{ (__node_exporter_container_run_args + [node_exporter_container_restart_policy, node_exporter_image,
+          __node_exporter_image_after.stdout | default('')] + __node_exporter_args) | to_json | hash('sha256') }}
+
+- name: Read the current container
+  ansible.builtin.command:
+    argv:
+      - "{{ node_exporter_container_engine }}"
+      - container
+      - inspect
+      - --format
+      - '{% raw %}{{ index .Config.Labels "io.ansible.config-hash" }} {{ .State.Running }}{% endraw %}'
+      - "{{ node_exporter_container_name }}"
+  register: __node_exporter_current
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Replace the container when its settings or image changed
+  when: (__node_exporter_current.stdout | default('')).split(' ') | first != __node_exporter_container_hash
+  block:
+    - name: Remove the outdated container
+      ansible.builtin.command: "{{ node_exporter_container_engine }} rm -f {{ node_exporter_container_name }}"
+      changed_when: true
+      # Without our label (rc 0 and an empty hash) it belongs to someone else: "run" below reports the name conflict
+      when: __node_exporter_current.rc | default(1) == 0 and __node_exporter_current.stdout is match('[0-9a-f]{64} ')
+
+    - name: Create the container
+      ansible.builtin.command:
+        argv: >-
+          {{ [node_exporter_container_engine, 'create', '--restart', node_exporter_container_restart_policy,
+              '--label', 'io.ansible.config-hash=' ~ __node_exporter_container_hash]
+             + __node_exporter_container_run_args + [node_exporter_image] + __node_exporter_args }}
+      changed_when: true
+
+- name: Start or stop the container
+  ansible.builtin.command: >-
+    {{ node_exporter_container_engine }} {{ 'start' if node_exporter_service_state == 'started' else 'stop' }} {{ node_exporter_container_name }}
+  changed_when: true
+  when: >-
+    __running != (node_exporter_service_state == 'started')
+  vars:
+    __running: >-
+      {{ (__node_exporter_current.stdout | default('')) == __node_exporter_container_hash ~ ' true' }}

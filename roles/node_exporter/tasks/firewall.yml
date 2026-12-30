@@ -1,0 +1,62 @@
+---
+# Input: __node_exporter_firewall_remove=true (uninstall) removes every rule of this role
+- name: Find the active firewall
+  ansible.builtin.shell: |
+    if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then echo firewalld
+    elif command -v ufw >/dev/null 2>&1 && case "$(LC_ALL=C ufw status)" in "Status: active"*) true ;; *) false ;; esac; then echo ufw
+    fi
+  register: __node_exporter_firewall
+  changed_when: false
+  check_mode: false
+  when: node_exporter_firewall_backend == 'auto'
+
+- name: Plan the firewall rules
+  ansible.builtin.set_fact:
+    __node_exporter_firewall_backend: >-
+      {{ node_exporter_firewall_backend if node_exporter_firewall_backend != 'auto' else __node_exporter_firewall.stdout }}
+    __node_exporter_firewall_rules: >-
+      {{ __node_exporter_endpoints | map(attribute='port') | unique
+         | node_exporter_firewall_rules(node_exporter_firewall_sources, node_exporter_firewall_sources_absent,
+                                        __node_exporter_firewall_remove | default(false)) }}
+
+- name: Warn when no firewall is active
+  ansible.builtin.debug:
+    msg: "No active firewalld or ufw on {{ inventory_hostname }}; no firewall rule was changed."
+  when: __node_exporter_firewall_backend | length == 0
+
+- name: Manage firewalld rules
+  ansible.builtin.shell: |
+    set -e
+    for scope in --permanent ""; do
+      if firewall-cmd $scope --query-{{ __rule | quote }} >/dev/null 2>&1; then have=present; else have=absent; fi
+      if [ "$have" != {{ item.state }} ]; then
+        firewall-cmd $scope --{{ 'add' if item.state == 'present' else 'remove' }}-{{ __rule | quote }}
+        echo changed
+      fi
+    done
+  vars:
+    __family: "{{ 'ipv6' if ':' in item.source else 'ipv4' }}"
+    __rule: >-
+      {{ 'port=' ~ item.port ~ '/tcp' if item.source | length == 0 else
+         'rich-rule=rule family="' ~ __family ~ '" source address="' ~ item.source ~ '" port port="' ~ item.port ~ '" protocol="tcp" accept' }}
+  loop: "{{ __node_exporter_firewall_rules }}"
+  loop_control:
+    label: "{{ item.state }}: {{ item.port }}/tcp from {{ item.source | default('any', true) }}"
+  register: __node_exporter_firewalld
+  changed_when: "'changed' in __node_exporter_firewalld.stdout"
+  when: __node_exporter_firewall_backend == 'firewalld'
+
+- name: Manage ufw rules
+  ansible.builtin.command: >-
+    ufw {{ 'allow' if item.state == 'present' else 'delete allow' }} proto tcp
+    from {{ item.source | default('any', true) }} to any port {{ item.port }}
+    {{ 'comment node_exporter' if item.state == 'present' else '' }}
+  environment:
+    LC_ALL: C
+  loop: "{{ __node_exporter_firewall_rules }}"
+  loop_control:
+    label: "{{ item.state }}: {{ item.port }}/tcp from {{ item.source | default('any', true) }}"
+  register: __node_exporter_ufw
+  changed_when: __node_exporter_ufw.stdout is not search('Skipping|non-existent')
+  failed_when: __node_exporter_ufw.rc != 0 and __node_exporter_ufw.stdout is not search('non-existent')
+  when: __node_exporter_firewall_backend == 'ufw'

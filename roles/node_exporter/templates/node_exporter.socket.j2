@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prometheus Node Exporter socket
+
+[Socket]
+{% for address in node_exporter_web_listen_addresses %}
+ListenStream={{ address | node_exporter_socket_stream }}
+{% endfor %}
+
+[Install]
+WantedBy=sockets.target

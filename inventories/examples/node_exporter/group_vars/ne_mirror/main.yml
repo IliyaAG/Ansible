@@ -1,0 +1,8 @@
+---
+node_exporter_deployment: systemd
+node_exporter_install_source: download
+# Same layout as GitHub releases: <base>/v<version>/<archive> and <base>/v<version>/sha256sums.txt
+node_exporter_download_base_url: "https://nexus.example.com/repository/github/prometheus/node_exporter/releases/download"
+node_exporter_download_username: svc-ansible
+node_exporter_download_password: "{{ vault_repo_password }}"
+# node_exporter_download_ca_cert_content: "{{ lookup('ansible.builtin.file', 'files/corp-root-ca.pem') }}"

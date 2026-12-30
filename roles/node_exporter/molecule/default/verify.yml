@@ -1,0 +1,32 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Metrics need a password
+      ansible.builtin.uri:
+        url: https://127.0.0.1:9100/metrics
+        validate_certs: false
+        status_code: 401
+
+    - name: Read the metrics
+      ansible.builtin.uri:
+        url: https://127.0.0.1:9100/metrics
+        validate_certs: false
+        url_username: prometheus
+        url_password: "{{ node_exporter_basic_auth_users.prometheus }}"
+        force_basic_auth: true
+        return_content: true
+      register: __metrics
+
+    - name: Check version, collectors and textfile metrics
+      ansible.builtin.assert:
+        that:
+          - __metrics.content is search('node_exporter_build_info{.*version="' ~ node_exporter_version ~ '"')
+          - __metrics.content is search('node_systemd_unit_state{name="node_exporter.service",state="active"[^}]*} 1')
+          - "'node_systemd_service_restart_total' in __metrics.content"
+          - "'collector=\"wifi\"' not in __metrics.content"
+          - "'node_role{role=\"test\"} 1' in __metrics.content"
+          - "'node_test_answer 42' in __metrics.content"
+          - "'node_textfile_scrape_error 0' in __metrics.content"
+        quiet: true

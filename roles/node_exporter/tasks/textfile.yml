@@ -1,0 +1,36 @@
+---
+- name: Create the textfile directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}"
+    state: directory
+    owner: "{{ node_exporter_textfile_dir_owner }}"
+    group: "{{ node_exporter_textfile_dir_group }}"
+    mode: "{{ node_exporter_textfile_dir_mode }}"
+  when: node_exporter_textfile_enabled | bool
+
+- name: Write static metrics
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ node_exporter_textfile_dir }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ node_exporter_textfile_metrics | rejectattr('state', 'defined') | list
+            + node_exporter_textfile_metrics | selectattr('state', 'defined') | rejectattr('state', 'equalto', 'absent') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: node_exporter_textfile_enabled | bool
+
+- name: Delete static metrics
+  ansible.builtin.file:
+    path: "{{ node_exporter_textfile_dir }}/{{ item.name }}"
+    state: absent
+  loop: "{{ node_exporter_textfile_metrics | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Manage metric scripts
+  ansible.builtin.include_tasks: textfile-script.yml
+  loop: "{{ node_exporter_textfile_scripts }}"
+  loop_control:
+    label: "{{ item.name }}"

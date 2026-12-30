@@ -1,0 +1,74 @@
+---
+- name: Gather the facts this role needs
+  ansible.builtin.setup:
+    gather_subset: [min, network]
+  when: >-
+    ansible_facts['service_mgr'] is not defined or ansible_facts['architecture'] is not defined
+    or ansible_facts['default_ipv4'] is not defined
+  tags: [always]
+
+- name: Validate input
+  ansible.builtin.import_tasks: assert.yml
+  tags: [always]
+
+- name: Uninstall node_exporter
+  ansible.builtin.include_tasks:
+    file: uninstall.yml
+    apply:
+      tags: [node_exporter, node_exporter_uninstall]
+  when: node_exporter_state == 'absent'
+  tags: [node_exporter, node_exporter_uninstall]
+
+- name: Install and configure node_exporter
+  when: node_exporter_state != 'absent'
+  block:
+    - name: Prepare the version, user and paths
+      ansible.builtin.include_tasks:
+        file: prepare.yml
+        apply:
+          tags: [always]
+      tags: [node_exporter, node_exporter_install, node_exporter_config, node_exporter_textfile]
+
+    - name: Install node_exporter
+      ansible.builtin.include_tasks:
+        file: "install-{{ 'image' if node_exporter_deployment == 'container' else ('package' if node_exporter_install_source == 'package' else 'binary') }}.yml"
+        apply:
+          tags: [always]
+      tags: [node_exporter, node_exporter_install]
+
+    - name: Configure node_exporter
+      ansible.builtin.include_tasks:
+        file: configure.yml
+        apply:
+          tags: [always]
+      tags: [node_exporter, node_exporter_config]
+
+    - name: Set up the textfile collector
+      ansible.builtin.include_tasks:
+        file: textfile.yml
+        apply:
+          tags: [always]
+      tags: [node_exporter, node_exporter_textfile]
+
+    - name: Run node_exporter
+      ansible.builtin.include_tasks:
+        file: service.yml
+        apply:
+          tags: [always]
+      tags: [node_exporter, node_exporter_install, node_exporter_config]
+
+    - name: Open the firewall
+      ansible.builtin.include_tasks:
+        file: firewall.yml
+        apply:
+          tags: [always]
+      when: node_exporter_firewall_manage | bool
+      tags: [node_exporter, node_exporter_firewall]
+
+    - name: Verify that metrics are served
+      ansible.builtin.include_tasks:
+        file: verify.yml
+        apply:
+          tags: [always]
+      when: node_exporter_verify | bool and node_exporter_service_state == 'started' and not ansible_check_mode
+      tags: [node_exporter, node_exporter_install, node_exporter_config, node_exporter_verify]

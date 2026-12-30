@@ -1,0 +1,35 @@
+---
+- name: Install the package (apt)
+  ansible.builtin.apt:
+    name: "{{ node_exporter_package_name }}{{ '=' ~ node_exporter_package_version if node_exporter_package_version | length > 0 else '' }}"
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    allow_downgrade: true
+  when: ansible_facts['pkg_mgr'] == 'apt'
+  notify: node_exporter restart
+
+- name: Install the package
+  ansible.builtin.package:
+    name: "{{ node_exporter_package_name }}{{ '-' ~ node_exporter_package_version if node_exporter_package_version | length > 0 else '' }}"
+    state: present
+  when: ansible_facts['pkg_mgr'] != 'apt'
+  notify: node_exporter restart
+
+- name: Look for the packaged binary
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ [node_exporter_package_binary] if node_exporter_package_binary | length > 0 else __node_exporter_package_binaries }}"
+  register: __node_exporter_found
+
+- name: Set the path of the binary
+  ansible.builtin.set_fact:
+    __node_exporter_exec_path: >-
+      {{ __node_exporter_found.results | selectattr('stat.exists') | map(attribute='item')
+         | first | default(__node_exporter_package_binaries[0] if ansible_check_mode else '') }}
+
+- name: Check that the binary was found
+  ansible.builtin.assert:
+    that: __node_exporter_exec_path | length > 0
+    fail_msg: "{{ node_exporter_package_name }} is installed but its binary was not found; set node_exporter_package_binary."
+    quiet: true

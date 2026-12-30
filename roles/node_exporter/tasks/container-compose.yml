@@ -1,0 +1,34 @@
+---
+- name: Create the compose directory
+  ansible.builtin.file:
+    path: "{{ node_exporter_compose_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write compose.yml
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ node_exporter_compose_dir }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Apply compose.yml
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --ansi never --progress plain up
+      {{ '--detach' if node_exporter_service_state == 'started' else '--no-start' }} --remove-orphans
+    chdir: "{{ node_exporter_compose_dir }}"
+  register: __node_exporter_compose
+  changed_when: (__node_exporter_compose.stdout ~ __node_exporter_compose.stderr) is search('(Created|Recreated|Started)\s*$', multiline=True)
+  when: not ansible_check_mode
+
+- name: Stop the compose service
+  ansible.builtin.command:
+    cmd: docker compose --ansi never --progress plain stop
+    chdir: "{{ node_exporter_compose_dir }}"
+  register: __node_exporter_compose_stop
+  changed_when: "'Stopped' in __node_exporter_compose_stop.stderr"
+  when: node_exporter_service_state == 'stopped' and not ansible_check_mode

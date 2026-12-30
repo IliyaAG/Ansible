@@ -1,0 +1,89 @@
+---
+- name: Find the latest release
+  when: node_exporter_version == 'latest' and node_exporter_deployment == 'systemd' and node_exporter_install_source != 'package'
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  vars:
+    __node_exporter_ca_file: "{{ node_exporter_controller_cache_dir }}/ca.pem"
+  block:
+    - name: Create the controller cache directory
+      ansible.builtin.file:
+        path: "{{ node_exporter_controller_cache_dir }}"
+        state: directory
+        mode: "0700"
+      changed_when: false
+      when: node_exporter_download_ca_cert_content | length > 0
+
+    - name: Write the CA certificate on the controller
+      ansible.builtin.copy:
+        content: "{{ node_exporter_download_ca_cert_content }}"
+        dest: "{{ __node_exporter_ca_file }}"
+        mode: "0600"
+      changed_when: false
+      when: node_exporter_download_ca_cert_content | length > 0
+
+    - name: Ask for the latest release
+      ansible.builtin.uri:
+        url: "{{ node_exporter_latest_release_url }}"
+        url_username: "{{ node_exporter_download_username if node_exporter_download_username | length > 0 else omit }}"
+        url_password: "{{ node_exporter_download_password if node_exporter_download_password | length > 0 else omit }}"
+        force_basic_auth: "{{ node_exporter_download_username | length > 0 }}"
+        headers: "{{ node_exporter_download_headers }}"
+        validate_certs: "{{ node_exporter_download_validate_certs }}"
+        timeout: "{{ node_exporter_download_timeout }}"
+      environment: "{{ __node_exporter_download_environment }}"
+      register: __node_exporter_latest
+      no_log: "{{ node_exporter_no_log and (node_exporter_download_password | length > 0 or node_exporter_download_headers | length > 0) }}"
+
+- name: Set the effective version
+  ansible.builtin.set_fact:
+    node_exporter_version_effective: >-
+      {{ (__node_exporter_latest.json.tag_name | regex_replace('^v', '')) if __node_exporter_latest.json is defined
+         else node_exporter_version }}
+
+- name: Create the group
+  ansible.builtin.group:
+    name: "{{ node_exporter_group }}"
+    gid: "{{ node_exporter_gid if node_exporter_gid is not none else omit }}"
+    system: true
+  when: node_exporter_manage_user | bool and node_exporter_group != 'root'
+
+- name: Create the user
+  ansible.builtin.user:
+    name: "{{ node_exporter_user }}"
+    uid: "{{ node_exporter_uid if node_exporter_uid is not none else omit }}"
+    group: "{{ node_exporter_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+    comment: Prometheus Node Exporter
+  when: node_exporter_manage_user | bool and node_exporter_user != 'root'
+
+- name: Read the user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ node_exporter_user }}"
+    fail_key: "{{ not ansible_check_mode }}"
+
+- name: Read the groups
+  ansible.builtin.getent:
+    database: group
+
+- name: Remember the numeric ids
+  ansible.builtin.set_fact:
+    __node_exporter_uid: "{{ (ansible_facts['getent_passwd'][node_exporter_user] | default(none, true) or ['x', '65534'])[1] }}"
+    __node_exporter_gid: "{{ (ansible_facts['getent_group'][node_exporter_group] | default(['x', '65534']))[1] }}"
+    __node_exporter_extra_gids: "{{ node_exporter_extra_groups | map('extract', ansible_facts['getent_group']) | map(attribute=1) | list }}"
+
+- name: Create the configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ __node_exporter_gid }}"
+    mode: "0750"
+  loop:
+    - "{{ node_exporter_config_dir }}"
+    - "{{ node_exporter_config_dir }}/tls"

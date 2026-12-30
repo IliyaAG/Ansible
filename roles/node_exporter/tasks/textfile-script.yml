@@ -1,0 +1,78 @@
+---
+- name: "Install the metric script {{ item.name }}"
+  when: item.state | default('present') == 'present'
+  vars:
+    __unit: "node-exporter-textfile-{{ item.name }}"
+  block:
+    - name: Create the scripts directory
+      ansible.builtin.file:
+        path: "{{ node_exporter_textfile_scripts_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write the script
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ node_exporter_textfile_scripts_dir }}/{{ item.name }}"
+        owner: root
+        group: root
+        mode: "0755"
+      register: __node_exporter_script
+
+    - name: Write the service and timer
+      ansible.builtin.template:
+        src: "textfile-script.{{ type }}.j2"
+        dest: "{{ __node_exporter_unit_dir }}/{{ __unit }}.{{ type }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: [service, timer]
+      loop_control:
+        loop_var: type
+      register: __node_exporter_script_units
+
+    - name: Enable the timer
+      ansible.builtin.systemd_service:
+        name: "{{ __unit }}.timer"
+        daemon_reload: "{{ __node_exporter_script_units is changed }}"
+        enabled: true
+        state: "{{ 'restarted' if __node_exporter_script_units is changed else 'started' }}"
+      when: not ansible_check_mode
+
+    - name: Run the script once now
+      ansible.builtin.systemd_service:
+        name: "{{ __unit }}.service"
+        state: started
+      when: (__node_exporter_script is changed or __node_exporter_script_units is changed) and not ansible_check_mode
+
+- name: "Remove the metric script {{ item.name }}"
+  when: item.state | default('present') == 'absent'
+  vars:
+    __unit: "node-exporter-textfile-{{ item.name }}"
+  block:
+    - name: Look for the timer
+      ansible.builtin.stat:
+        path: "{{ __node_exporter_unit_dir }}/{{ __unit }}.timer"
+      register: __node_exporter_timer
+
+    - name: Stop the timer
+      ansible.builtin.systemd_service:
+        name: "{{ __unit }}.timer"
+        enabled: false
+        state: stopped
+      when: __node_exporter_timer.stat.exists
+
+    - name: Delete the script, its units and its metrics
+      ansible.builtin.file:
+        path: "{{ file }}"
+        state: absent
+      loop:
+        - "{{ __node_exporter_unit_dir }}/{{ __unit }}.timer"
+        - "{{ __node_exporter_unit_dir }}/{{ __unit }}.service"
+        - "{{ node_exporter_textfile_scripts_dir }}/{{ item.name }}"
+        - "{{ node_exporter_textfile_dir }}/{{ item.name }}.prom"
+      loop_control:
+        loop_var: file
+      notify: node_exporter daemon-reload

@@ -1,0 +1,62 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prometheus Node Exporter
+Documentation=https://github.com/prometheus/node_exporter
+{% if __node_exporter_uses_socket %}
+Requires=node_exporter.socket
+{% endif %}
+Wants=network-online.target
+After={{ node_exporter_systemd_after | join(' ') }}{{ ' docker.service' if __node_exporter_is_container and node_exporter_container_engine == 'docker' else '' }}
+{% if __node_exporter_is_container and node_exporter_container_engine == 'docker' %}
+Requires=docker.service
+{% endif %}
+StartLimitIntervalSec=0
+
+[Service]
+{% if __node_exporter_is_container %}
+{% set engine = __node_exporter_engine_path %}
+ExecStartPre=-{{ engine }} rm -f {{ node_exporter_container_name }}
+ExecStart={{ engine }} run --rm \
+{% for arg in __node_exporter_container_run_args + [node_exporter_image] + __node_exporter_args %}
+    {{ arg | node_exporter_systemd_exec_quote }}{{ '' if loop.last else ' \\' }}
+{% endfor %}
+ExecStop=-{{ engine }} stop {{ node_exporter_container_name }}
+{% set options = {} %}
+{% else %}
+{% set root = node_exporter_user == 'root' %}
+{% set caps = node_exporter_capabilities | join(' ') %}
+User={{ node_exporter_user }}
+Group={{ node_exporter_group }}
+{% if node_exporter_extra_groups | length > 0 %}
+SupplementaryGroups={{ node_exporter_extra_groups | join(' ') }}
+{% endif %}
+{% for key, value in node_exporter_environment | dictsort %}
+Environment={{ (key ~ '=' ~ value) | node_exporter_systemd_quote }}
+{% endfor %}
+ExecStart={{ __node_exporter_exec_path }} \
+{% for arg in __node_exporter_args %}
+    {{ arg | node_exporter_systemd_exec_quote }}{{ '' if loop.last else ' \\' }}
+{% endfor %}
+{% set options = {} %}
+{% if caps and not root %}
+{% set options = options | combine({'AmbientCapabilities': caps}) %}
+{% endif %}
+{% if node_exporter_systemd_hardening | bool %}
+{% set options = options | combine({
+     'NoNewPrivileges': 'true', 'LockPersonality': 'true', 'MemoryDenyWriteExecute': 'true',
+     'RestrictRealtime': 'true', 'RestrictSUIDSGID': 'true', 'RestrictNamespaces': 'true',
+     'SystemCallArchitectures': 'native', 'KeyringMode': 'private', 'UMask': '0077'}) %}
+{% if caps or not root %}
+{% set options = options | combine({'CapabilityBoundingSet': caps}) %}
+{% endif %}
+{% endif %}
+{% endif %}
+{% set options = {'Restart': 'always', 'RestartSec': node_exporter_service_restart_sec} | combine(options, node_exporter_systemd_service_options) %}
+{% for key, value in options | dictsort %}
+{% for line in ([value] if value is string or value is not sequence else value) %}
+{{ key }}={{ (line | string | lower) if line is boolean else line }}
+{% endfor %}
+{% endfor %}
+
+[Install]
+WantedBy=multi-user.target

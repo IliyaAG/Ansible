@@ -1,0 +1,118 @@
+---
+- name: Check that the container engine works
+  ansible.builtin.command: "{{ node_exporter_container_engine }} version"
+  register: __node_exporter_engine
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Stop when the container engine is missing
+  ansible.builtin.assert:
+    that: __node_exporter_engine.rc == 0
+    fail_msg: >-
+      {{ node_exporter_container_engine }} is not installed or not running on this host
+      (for Docker, run the docker role first).
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Look for the image
+  ansible.builtin.command: "{{ node_exporter_container_engine }} image inspect --format {% raw %}{{.Id}}{% endraw %} {{ node_exporter_image }}"
+  register: __node_exporter_image_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Load the image from an archive
+  when: >-
+    node_exporter_image_archive_src | length > 0 and not ansible_check_mode
+    and (__node_exporter_image_before.rc != 0 or node_exporter_force_install | bool)
+  block:
+    - name: Create a temporary directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: node_exporter.
+      register: __node_exporter_tmp
+      changed_when: false
+
+    - name: Copy the image archive
+      ansible.builtin.copy:
+        src: "{{ node_exporter_image_archive_src }}"
+        dest: "{{ __node_exporter_tmp.path }}/image.tar"
+        mode: "0600"
+      changed_when: false
+      when: not node_exporter_image_archive_remote_src | bool
+
+    - name: Load the image
+      ansible.builtin.command:
+        argv:
+          - "{{ node_exporter_container_engine }}"
+          - load
+          - -i
+          - "{{ node_exporter_image_archive_src if node_exporter_image_archive_remote_src | bool else __node_exporter_tmp.path ~ '/image.tar' }}"
+      changed_when: true
+  always:
+    - name: Remove the image archive
+      ansible.builtin.file:
+        path: "{{ __node_exporter_tmp.path }}"
+        state: absent
+      changed_when: false
+      when: __node_exporter_tmp.path is defined
+
+- name: Pull the image
+  when: >-
+    node_exporter_image_archive_src | length == 0 and not ansible_check_mode
+    and (node_exporter_image_pull == 'always' or (node_exporter_image_pull == 'missing' and __node_exporter_image_before.rc != 0))
+  # The login lives in a temporary directory, so no credential stays on the host
+  environment: >-
+    {{ {'DOCKER_CONFIG': __node_exporter_auth.path, 'REGISTRY_AUTH_FILE': __node_exporter_auth.path ~ '/auth.json'}
+       if __node_exporter_auth.path is defined else {} }}
+  block:
+    - name: Create a temporary directory for the registry login
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: node_exporter.
+      register: __node_exporter_auth
+      changed_when: false
+      when: node_exporter_registry_username | length > 0
+
+    - name: Log in to the registry
+      ansible.builtin.command:
+        argv: ["{{ node_exporter_container_engine }}", login, --username, "{{ node_exporter_registry_username }}",
+               --password-stdin, "{{ node_exporter_image_registry }}"]
+        stdin: "{{ node_exporter_registry_password }}"
+      changed_when: false
+      no_log: "{{ node_exporter_no_log }}"
+      when: node_exporter_registry_username | length > 0
+
+    - name: Pull the node_exporter image
+      ansible.builtin.command: "{{ node_exporter_container_engine }} pull {{ node_exporter_image }}"
+      register: __node_exporter_pull
+      until: __node_exporter_pull.rc == 0
+      retries: 3
+      delay: 5
+      changed_when: false
+  always:
+    - name: Remove the registry login
+      ansible.builtin.file:
+        path: "{{ __node_exporter_auth.path }}"
+        state: absent
+      changed_when: false
+      when: __node_exporter_auth.path is defined
+
+- name: Read the image id
+  ansible.builtin.command: "{{ node_exporter_container_engine }} image inspect --format {% raw %}{{.Id}}{% endraw %} {{ node_exporter_image }}"
+  register: __node_exporter_image_after
+  changed_when: __node_exporter_image_after.stdout != __node_exporter_image_before.stdout
+  failed_when: false
+  check_mode: false
+  notify: node_exporter restart
+
+- name: Check that the image is available
+  ansible.builtin.assert:
+    that: __node_exporter_image_after.rc == 0
+    fail_msg: >-
+      {{ node_exporter_image }} is not on the host.
+      {{ 'The archive does not contain that name; check node_exporter_image with "docker load -i".'
+         if node_exporter_image_archive_src | length > 0 else 'node_exporter_image_pull is never.' }}
+    quiet: true
+  when: not ansible_check_mode

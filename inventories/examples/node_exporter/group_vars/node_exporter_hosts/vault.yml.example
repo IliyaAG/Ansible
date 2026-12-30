@@ -1,0 +1,7 @@
+---
+# Copy to vault.yml, fill in, then encrypt:
+#   ansible-vault encrypt inventories/examples/node_exporter/group_vars/node_exporter_hosts/vault.yml
+# Run playbooks with --ask-vault-pass or --vault-password-file ~/.vault_pass
+vault_node_exporter_password: "change-me"
+vault_repo_password: "change-me"
+vault_registry_password: "change-me"

@@ -1,0 +1,47 @@
+---
+# Included on the host (download) or delegated to the controller (controller_download)
+- name: Download the node_exporter release
+  vars:
+    __dir: "{{ node_exporter_controller_cache_dir if node_exporter_install_source == 'controller_download' else __node_exporter_tmp.path }}"
+    __node_exporter_ca_file: "{{ __dir }}/ca.pem"
+  block:
+    - name: Create the download directory
+      ansible.builtin.file:
+        path: "{{ __dir }}"
+        state: directory
+        mode: "0700"
+      changed_when: false
+
+    - name: Write the mirror's CA certificate
+      ansible.builtin.copy:
+        content: "{{ node_exporter_download_ca_cert_content }}"
+        dest: "{{ __node_exporter_ca_file }}"
+        mode: "0600"
+      changed_when: false
+      when: node_exporter_download_ca_cert_content | length > 0
+
+    - name: Download the archive
+      ansible.builtin.get_url:
+        url: "{{ node_exporter_download_url }}"
+        dest: "{{ __dir }}/{{ node_exporter_archive_name }}"
+        checksum: >-
+          {{ node_exporter_checksum if node_exporter_checksum | length > 0 else
+             ('sha256:' ~ node_exporter_checksum_url if node_exporter_checksum_verify | bool else omit) }}
+        url_username: "{{ node_exporter_download_username if node_exporter_download_username | length > 0 else omit }}"
+        url_password: "{{ node_exporter_download_password if node_exporter_download_password | length > 0 else omit }}"
+        force_basic_auth: "{{ node_exporter_download_username | length > 0 }}"
+        headers: "{{ node_exporter_download_headers }}"
+        validate_certs: "{{ node_exporter_download_validate_certs }}"
+        timeout: "{{ node_exporter_download_timeout }}"
+        mode: "0600"
+      environment: "{{ __node_exporter_download_environment }}"
+      register: __node_exporter_download
+      until: __node_exporter_download is succeeded
+      retries: 3
+      delay: 5
+      changed_when: false
+      no_log: "{{ node_exporter_no_log and (node_exporter_download_password | length > 0 or node_exporter_download_headers | length > 0) }}"
+
+    - name: Remember where the archive is
+      ansible.builtin.set_fact:
+        __node_exporter_fetched: "{{ __dir }}/{{ node_exporter_archive_name }}"

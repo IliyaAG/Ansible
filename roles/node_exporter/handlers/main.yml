@@ -1,0 +1,31 @@
+---
+- name: node_exporter daemon-reload  # noqa: name[casing]
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart the node_exporter service
+  ansible.builtin.systemd_service:
+    name: node_exporter.service
+    state: restarted
+  when: __node_exporter_uses_unit and not __node_exporter_uses_socket and node_exporter_service_state == 'started' and not ansible_check_mode
+  listen: node_exporter restart
+
+# systemd refuses to restart a socket while its service runs, so: stop, restart the socket, start
+- name: Restart the node_exporter socket and service
+  ansible.builtin.systemd_service:
+    name: "{{ item.unit }}"
+    state: "{{ item.state }}"
+  loop:
+    - {unit: node_exporter.service, state: stopped}
+    - {unit: node_exporter.socket, state: restarted}
+    - {unit: node_exporter.service, state: started}
+  loop_control:
+    label: "{{ item.unit }} {{ item.state }}"
+  when: __node_exporter_uses_socket and node_exporter_service_state == 'started' and not ansible_check_mode
+  listen: node_exporter restart
+
+- name: Restart the node_exporter container
+  ansible.builtin.command: "{{ node_exporter_container_engine }} restart {{ node_exporter_container_name }}"
+  changed_when: true
+  when: not __node_exporter_uses_unit and node_exporter_service_state == 'started' and not ansible_check_mode
+  listen: node_exporter restart

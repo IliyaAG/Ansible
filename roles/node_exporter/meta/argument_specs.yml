@@ -1,0 +1,99 @@
+---
+argument_specs:
+  main:
+    short_description: Install and manage Prometheus node_exporter
+    description:
+      - Runs node_exporter as a systemd service or a Docker/Podman container, online, from a mirror or offline.
+      - All options are documented in defaults/main.yml and README.md; only the main ones are validated here.
+    options:
+      node_exporter_state:
+        type: str
+        choices:
+          - present
+          - absent
+        description: Install and configure, or remove.
+      node_exporter_deployment:
+        type: str
+        choices:
+          - systemd
+          - container
+        description: Native systemd service, or a container.
+      node_exporter_version:
+        type: str
+        description: Exact version without the leading v, or latest.
+      node_exporter_install_source:
+        type: str
+        choices:
+          - download
+          - controller_download
+          - local
+          - remote
+          - package
+        description: Where the native binary comes from.
+      node_exporter_binary_src:
+        type: str
+        description: Release archive or bare binary for the local and remote sources.
+      node_exporter_container_engine:
+        type: str
+        choices:
+          - docker
+          - podman
+        description: Container engine.
+      node_exporter_container_runner:
+        type: str
+        choices:
+          - cli
+          - compose
+          - systemd
+        description: What starts the container.
+      node_exporter_image_archive_src:
+        type: str
+        description: docker save archive used instead of a pull.
+      node_exporter_collectors:
+        type: dict
+        description: Collector name to true, false or a dict of options.
+      node_exporter_collectors_disable_defaults:
+        type: bool
+        description: Run only the listed collectors.
+      node_exporter_extra_args:
+        type: list
+        elements: str
+        description: Raw command line flags.
+      node_exporter_web_listen_addresses:
+        type: list
+        elements: str
+        description: Listen addresses.
+      node_exporter_tls_enabled:
+        type: bool
+        description: Serve HTTPS.
+      node_exporter_tls_source:
+        type: str
+        choices:
+          - content
+          - remote
+          - selfsigned
+        description: Where the certificate comes from.
+      node_exporter_basic_auth_users:
+        type: dict
+        no_log: true
+        description: User to password or bcrypt hash (use Vault).
+      node_exporter_web_config:
+        type: dict
+        description: Free-form web.yml, merged on top.
+      node_exporter_socket_activation:
+        type: bool
+        description: Let systemd own the port.
+      node_exporter_textfile_metrics:
+        type: list
+        elements: dict
+        description: Static .prom files.
+      node_exporter_textfile_scripts:
+        type: list
+        elements: dict
+        description: Metric scripts run by systemd timers.
+      node_exporter_firewall_manage:
+        type: bool
+        description: Manage firewalld or ufw rules.
+      node_exporter_uninstall_purge:
+        type: bool
+        description: Also delete configuration, metrics, user and image.

@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  role_name: node_exporter
+  namespace: automate
+  author: iliyaagh76@gmail.com
+  description: >-
+    Run Prometheus node_exporter as a systemd service or a Docker/Podman container:
+    online, internal mirror or offline; collectors, TLS, mTLS, basic auth and textfile metrics from variables.
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: EL
+      versions: ["8", "9", "10"]
+    - name: Fedora
+      versions: [all]
+    - name: Debian
+      versions: [bullseye, bookworm, trixie]
+    - name: Ubuntu
+      versions: [jammy, noble, plucky]
+    - name: opensuse
+      versions: [all]
+  galaxy_tags: [prometheus, monitoring, metrics, exporter, docker, podman, offline]
+dependencies: []

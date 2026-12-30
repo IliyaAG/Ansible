@@ -1,0 +1,7 @@
+---
+node_role: db
+# Merged on top of node_exporter_collectors from group_vars (no need to repeat it)
+node_exporter_collectors__host:
+  zfs: true
+  systemd: {enable-start-time-metrics: true}
+node_exporter_web_listen_addresses: ["{{ ansible_host | default('0.0.0.0') }}:9100"]

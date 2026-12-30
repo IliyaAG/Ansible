@@ -1,0 +1,17 @@
+---
+# Remove node_exporter. Configuration and textfile metrics are kept unless purge=true.
+#   ansible-playbook -i <inventory> playbooks/node_exporter/node_exporter-uninstall.yml -l host1 -e confirm=yes
+#   ansible-playbook -i <inventory> playbooks/node_exporter/node_exporter-uninstall.yml -l host1 -e confirm=yes -e purge=true
+- name: Uninstall node_exporter
+  hosts: node_exporter_hosts
+  become: true
+  pre_tasks:
+    - name: Require explicit confirmation
+      ansible.builtin.assert:
+        that: confirm | default('no') | string | lower in ['yes', 'true']
+        fail_msg: "Add -e confirm=yes to uninstall node_exporter from {{ ansible_play_hosts | length }} host(s)."
+  roles:
+    - role: node_exporter
+      vars:
+        node_exporter_state: absent
+        node_exporter_uninstall_purge: "{{ purge | default(false) | bool }}"

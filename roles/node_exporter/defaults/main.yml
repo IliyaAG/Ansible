@@ -1,0 +1,257 @@
+---
+# =============================================================================
+# node_exporter role: every option is a variable. See README.md for full examples.
+# Variables prefixed with "__node_exporter_" are internal: do not override.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# What to do
+# -----------------------------------------------------------------------------
+# present : install (or upgrade/downgrade to node_exporter_version) and configure
+# absent  : uninstall (see node_exporter_uninstall_purge)
+node_exporter_state: present
+
+# systemd   : native binary running as a systemd service (recommended)
+# container : Docker or Podman container that monitors the host
+# Switching between the two is supported: the role removes the previous deployment.
+node_exporter_deployment: systemd
+
+# Exact version, or "latest" (asks node_exporter_latest_release_url on every run; not for production)
+node_exporter_version: "1.13.1"
+# Read-only: the version after "latest" is resolved. Use it in paths and URLs.
+node_exporter_version_effective: "{{ node_exporter_version }}"
+
+# -----------------------------------------------------------------------------
+# Binary (node_exporter_deployment: systemd)
+# -----------------------------------------------------------------------------
+# download            : each host downloads the release (GitHub or an internal mirror)
+# controller_download : the Ansible controller downloads once and pushes it to the hosts
+# local               : a file on the controller (air-gapped), see node_exporter_binary_src
+# remote              : a file already on the host (NFS, baked image), see node_exporter_binary_src
+# package             : distribution/EPEL/internal package (only its binary is used; the unit is ours)
+node_exporter_install_source: download
+
+node_exporter_binary_dir: /usr/local/bin
+node_exporter_force_install: false       # reinstall even if the version matches
+node_exporter_arch: "{{ __node_exporter_arch_map[ansible_facts['architecture']] | default(ansible_facts['architecture']) }}"
+node_exporter_archive_name: "node_exporter-{{ node_exporter_version_effective }}.linux-{{ node_exporter_arch }}.tar.gz"
+
+# --- download / controller_download ---
+# The mirror must keep the layout <base>/v<version>/<archive>; otherwise set node_exporter_download_url
+node_exporter_download_base_url: "https://github.com/prometheus/node_exporter/releases/download"
+node_exporter_download_url: "{{ node_exporter_download_base_url }}/v{{ node_exporter_version_effective }}/{{ node_exporter_archive_name }}"
+node_exporter_checksum_verify: true
+node_exporter_checksum_url: "{{ node_exporter_download_base_url }}/v{{ node_exporter_version_effective }}/sha256sums.txt"
+node_exporter_checksum: ""               # "sha256:..." wins over node_exporter_checksum_url
+node_exporter_download_username: ""
+node_exporter_download_password: ""      # keep it in Vault
+node_exporter_download_headers: {}       # {X-JFrog-Art-Api: "{{ vault_artifactory_key }}"}
+node_exporter_download_validate_certs: true
+node_exporter_download_ca_cert_content: ""   # PEM of the private CA that signed the mirror's certificate
+node_exporter_download_proxy: ""         # http://proxy:3128 (used only for this download)
+node_exporter_download_timeout: 60
+node_exporter_latest_release_url: "https://api.github.com/repos/prometheus/node_exporter/releases/latest"
+node_exporter_controller_cache_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/ansible-node_exporter"
+
+# --- local / remote ---
+# Path of the release .tar.gz, or of the bare binary
+node_exporter_binary_src: ""             # files/offline/node_exporter/{{ node_exporter_archive_name }}
+
+# --- package ---
+# The distribution decides which versions exist, so node_exporter_version is not used here
+node_exporter_package_name: "{{ __node_exporter_package_names[ansible_facts['os_family']] | default('node_exporter') }}"
+node_exporter_package_version: ""        # "" = whatever the repository offers
+node_exporter_package_binary: ""         # "" = detect
+
+# -----------------------------------------------------------------------------
+# Container (node_exporter_deployment: container)
+# The engine must already be installed (roles/docker does that for Docker).
+# -----------------------------------------------------------------------------
+node_exporter_container_engine: docker   # docker | podman
+# cli     : "docker run -d" with a restart policy
+# compose : compose.yml in node_exporter_compose_dir (needs the docker compose plugin)
+# systemd : a systemd unit runs the container in the foreground (best for Podman)
+node_exporter_container_runner: "{{ 'systemd' if node_exporter_container_engine == 'podman' else 'cli' }}"
+node_exporter_container_name: node_exporter
+
+node_exporter_image_registry: quay.io    # docker.io, registry.internal:5000 ...
+node_exporter_image_repository: "{{ 'prom/node-exporter' if node_exporter_image_registry == 'docker.io' else 'prometheus/node-exporter' }}"
+node_exporter_image_variant: ""          # "" | distroless (>= 1.11)
+node_exporter_image_tag: >-
+  {{ 'latest' if node_exporter_version == 'latest' else 'v' ~ node_exporter_version }}{{
+     '-' ~ node_exporter_image_variant if node_exporter_image_variant | length > 0 else '' }}
+node_exporter_image_digest: ""           # "sha256:..." pins the exact image
+node_exporter_image: >-
+  {{ node_exporter_image_registry }}/{{ node_exporter_image_repository }}{{
+     '@' ~ node_exporter_image_digest if node_exporter_image_digest | length > 0 else ':' ~ node_exporter_image_tag }}
+# missing | always | never
+node_exporter_image_pull: "{{ 'always' if node_exporter_version == 'latest' else 'missing' }}"
+# Air-gapped: archive made with "docker save" that contains node_exporter_image. Replaces the pull.
+node_exporter_image_archive_src: ""
+node_exporter_image_archive_remote_src: false   # true = the archive is already on the host
+# Used only while pulling; nothing is left in ~/.docker/config.json
+node_exporter_registry_username: ""
+node_exporter_registry_password: ""      # keep it in Vault
+
+node_exporter_container_restart_policy: unless-stopped
+node_exporter_container_network: host    # anything else hides the host's network metrics
+node_exporter_container_ports: []        # only without host networking: ["9100:9100"]
+node_exporter_container_rootfs_propagation: rslave   # "" when / is a private mount
+node_exporter_container_userns: ""       # "host" when dockerd uses userns-remap
+node_exporter_container_read_only: true
+node_exporter_container_security_opts: "{{ __node_exporter_container_security_opts }}"
+node_exporter_container_volumes: []      # extra volumes
+node_exporter_container_memory: ""       # "128m"
+node_exporter_container_cpus: ""         # "0.5"
+node_exporter_container_log_driver: ""
+node_exporter_container_log_opts: {}
+node_exporter_container_extra_args: []   # raw "docker run" arguments (cli and systemd runners)
+node_exporter_compose_dir: /opt/node_exporter
+node_exporter_compose_service_extra: {}  # deep-merged into the compose service
+
+# -----------------------------------------------------------------------------
+# User. The container also runs with this user's uid:gid.
+# Use "root" only for collectors that need it (slabinfo, rapl, dmi serial numbers...).
+# -----------------------------------------------------------------------------
+node_exporter_user: node_exporter
+node_exporter_group: "{{ node_exporter_user }}"
+node_exporter_manage_user: true          # false = they already exist (LDAP, configured elsewhere)
+node_exporter_uid: null
+node_exporter_gid: null
+node_exporter_extra_groups: []           # existing groups, e.g. [systemd-journal]
+# Linux capabilities, e.g. [CAP_PERFMON, CAP_DAC_READ_SEARCH].
+# In a container they only take effect with node_exporter_user: root.
+node_exporter_capabilities: []
+
+# -----------------------------------------------------------------------------
+# Collectors: one dict for everything. Name -> true | false | {option: value}
+#   true / false : --collector.<name> / --no-collector.<name>
+#   dict         : enabled (unless "enabled: false") with --collector.<name>.<option>=<value>
+#                  bool -> flag / no-flag, list -> repeated, null -> skipped
+# Collectors that are not listed keep the upstream default.
+#   node_exporter_collectors:
+#     systemd: {unit-include: "(sshd|docker|nginx)\\.service", enable-restarts-metrics: true}
+#     processes: true
+#     wifi: false
+#     filesystem: {mount-points-exclude: "^/(dev|proc|sys|run|var/lib/docker/.+)($|/)"}
+# Layering: every variable named node_exporter_collectors__<anything> (group_vars, host_vars...)
+# is deep-merged on top, in alphabetical order.
+# -----------------------------------------------------------------------------
+node_exporter_collectors: {}
+node_exporter_collectors_disable_defaults: false   # true = only what is listed above runs
+# Compare every generated flag with "node_exporter --help" and stop before touching the service
+node_exporter_validate_flags: true
+
+node_exporter_log_level: info            # debug | info | warn | error
+node_exporter_log_format: logfmt         # logfmt | json
+node_exporter_extra_args: []             # raw flags: ["--runtime.gomaxprocs=2"]
+node_exporter_environment: {}            # {GOMAXPROCS: "1"}
+
+# -----------------------------------------------------------------------------
+# Web
+# -----------------------------------------------------------------------------
+node_exporter_web_listen_addresses: [":9100"]      # ["10.0.0.5:9100", "[::1]:9100"]
+node_exporter_web_telemetry_path: /metrics
+node_exporter_web_disable_exporter_metrics: false
+node_exporter_web_max_requests: 40
+
+node_exporter_config_dir: /etc/node_exporter
+
+# --- TLS ---
+node_exporter_tls_enabled: false
+# content    : PEM content in node_exporter_tls_cert / node_exporter_tls_key (Vault, lookup('file', ...))
+# remote     : copy from files that already exist on the host (certbot, FreeIPA...)
+# selfsigned : generate on the host with openssl and renew before expiry
+node_exporter_tls_source: content
+node_exporter_tls_cert: ""               # server certificate + intermediates
+node_exporter_tls_key: ""                # "{{ vault_node_exporter_tls_key }}"
+node_exporter_tls_remote_cert_path: ""
+node_exporter_tls_remote_key_path: ""
+node_exporter_tls_selfsigned_cn: "{{ ansible_facts['fqdn'] | default(inventory_hostname) }}"
+node_exporter_tls_selfsigned_sans: "{{ __node_exporter_default_sans }}"
+node_exporter_tls_selfsigned_days: 825
+node_exporter_tls_selfsigned_renew_days: 30        # regenerate when fewer days are left
+node_exporter_tls_selfsigned_fetch_dir: ""         # controller directory that collects <host>.crt for Prometheus
+# mTLS: a CA here turns on client certificate checking
+node_exporter_tls_client_ca: ""          # PEM content
+node_exporter_tls_client_auth_type: "{{ 'RequireAndVerifyClientCert' if node_exporter_tls_client_ca | length > 0 else '' }}"
+node_exporter_tls_client_allowed_sans: []
+node_exporter_tls_min_version: TLS12     # TLS10 | TLS11 | TLS12 | TLS13
+node_exporter_tls_max_version: ""
+node_exporter_tls_cipher_suites: []
+node_exporter_tls_curve_preferences: []
+
+# --- Basic auth ---
+# user: password (plain text from Vault, hashed by the role) or user: "$2y$..." (ready bcrypt hash)
+node_exporter_basic_auth_users: {}
+node_exporter_basic_auth_bcrypt_rounds: 10
+
+# --- HTTP ---
+node_exporter_http2: null
+node_exporter_http_headers: {}           # {X-Frame-Options: deny, Strict-Transport-Security: "max-age=31536000"}
+
+# Free-form web.yml, deep-merged on top (e.g. rate_limit). node_exporter_web_config__<anything> layers work too.
+# Relative file paths are resolved against node_exporter_config_dir and work in both deployments.
+node_exporter_web_config: {}
+
+# -----------------------------------------------------------------------------
+# systemd service
+# -----------------------------------------------------------------------------
+node_exporter_service_enabled: true
+node_exporter_service_state: started     # started | stopped
+node_exporter_service_restart_sec: 5
+# systemd owns the port (only node_exporter_deployment: systemd)
+node_exporter_socket_activation: false
+# Sandboxing that does not change any metric (see README)
+node_exporter_systemd_hardening: true
+# Extra [Service] options; they win over the role's. List = repeated line.
+node_exporter_systemd_service_options: {}   # {MemoryMax: 128M, CPUQuota: "20%", Nice: 10}
+node_exporter_systemd_after: [network-online.target]
+
+# -----------------------------------------------------------------------------
+# Textfile collector
+# -----------------------------------------------------------------------------
+node_exporter_textfile_enabled: true
+node_exporter_textfile_dir: /var/lib/node_exporter/textfile_collector
+node_exporter_textfile_dir_owner: root
+node_exporter_textfile_dir_group: "{{ node_exporter_group }}"
+node_exporter_textfile_dir_mode: "0775"
+# Static metrics
+# - name: role.prom
+#   content: |
+#     node_role{role="db",env="prod"} 1
+#   state: present           # absent = delete
+node_exporter_textfile_metrics: []
+# Scripts that print metrics; each one gets a systemd timer and writes <name>.prom atomically
+# - name: reboot_required
+#   content: "{{ lookup('ansible.builtin.file', 'files/reboot_required.sh') }}"
+#   interval: 5min           # or on_calendar: "*-*-* 03:00:00"
+#   user: root
+#   state: present
+node_exporter_textfile_scripts: []
+node_exporter_textfile_scripts_dir: /usr/local/lib/node_exporter
+
+# -----------------------------------------------------------------------------
+# Firewall (off by default)
+# -----------------------------------------------------------------------------
+node_exporter_firewall_manage: false
+node_exporter_firewall_backend: auto     # auto (whichever is active) | firewalld | ufw
+node_exporter_firewall_sources: []       # Prometheus servers: ["10.0.0.10", "10.1.0.0/24"]; [] = everyone
+node_exporter_firewall_sources_absent: []   # sources whose rule must be removed
+
+# -----------------------------------------------------------------------------
+# Verification after the deployment
+# -----------------------------------------------------------------------------
+node_exporter_verify: true
+node_exporter_verify_retries: 10
+# Collectors listed in node_exporter_collectors that report failure: warn | fail | ignore
+node_exporter_verify_collectors: warn
+
+# -----------------------------------------------------------------------------
+# Uninstall (node_exporter_state: absent)
+# -----------------------------------------------------------------------------
+# true also deletes the configuration, TLS keys, textfile metrics, user and container image
+node_exporter_uninstall_purge: false
+
+# Hide secrets from the output. Set to false only while debugging.
+node_exporter_no_log: true

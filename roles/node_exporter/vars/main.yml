@@ -1,0 +1,165 @@
+---
+# Internal variables. Do not override; use the documented variables in defaults/main.yml.
+
+__node_exporter_arch_map:
+  x86_64: amd64
+  i386: "386"
+  i686: "386"
+  aarch64: arm64
+  armv7l: armv7
+  armv6l: armv6
+  armv5tel: armv5
+  ppc64le: ppc64le
+  s390x: s390x
+  riscv64: riscv64
+
+__node_exporter_package_names:
+  Debian: prometheus-node-exporter
+  # Fedora and EPEL 9+; EPEL 8 has only the older package name
+  RedHat: >-
+    {{ 'golang-github-prometheus-node-exporter'
+       if ansible_facts['distribution'] != 'Fedora' and ansible_facts['distribution_major_version'] is version('9', '<')
+       else 'node-exporter' }}
+  Suse: golang-github-prometheus-node_exporter
+  Archlinux: prometheus-node-exporter
+# Where the packages above install the binary, and the units they ship
+__node_exporter_package_binaries:
+  - /usr/bin/node_exporter
+  - /usr/bin/prometheus-node-exporter
+  - /usr/sbin/node_exporter
+  - /usr/bin/node-exporter
+__node_exporter_package_units:
+  - prometheus-node-exporter.service
+  - node-exporter.service
+  - golang-github-prometheus-node-exporter.service
+
+__node_exporter_is_container: "{{ node_exporter_deployment == 'container' }}"
+# cli | compose | systemd for containers, "none" for the native service
+__node_exporter_runner: "{{ node_exporter_container_runner if __node_exporter_is_container else 'none' }}"
+__node_exporter_uses_unit: "{{ __node_exporter_runner in ['none', 'systemd'] }}"
+__node_exporter_uses_socket: "{{ node_exporter_socket_activation | bool and not __node_exporter_is_container }}"
+# The host's / is mounted here inside the container
+__node_exporter_root: "{{ '/host' if __node_exporter_is_container else '' }}"
+__node_exporter_binary_path: "{{ node_exporter_binary_dir }}/node_exporter"
+__node_exporter_unit_dir: /etc/systemd/system
+
+__node_exporter_default_sans: >-
+  {{ (['DNS:' ~ (ansible_facts['fqdn'] | default(inventory_hostname)),
+       'DNS:' ~ (ansible_facts['hostname'] | default(inventory_hostname)), 'DNS:localhost', 'IP:127.0.0.1']
+      + (['IP:' ~ ansible_facts['default_ipv4']['address']]
+         if (ansible_facts['default_ipv4'] | default({}, true)).get('address') else [])
+      + (['IP:' ~ ansible_host] if ansible_host | default('') is match('^[0-9.]+$') else [])) | unique }}
+
+__node_exporter_download_environment: >-
+  {{ ({'http_proxy': node_exporter_download_proxy, 'https_proxy': node_exporter_download_proxy}
+      if node_exporter_download_proxy | length > 0 else {})
+     | combine({'SSL_CERT_FILE': __node_exporter_ca_file} if node_exporter_download_ca_cert_content | length > 0 else {}) }}
+
+# --- Collectors ---
+__node_exporter_collector_layers: >-
+  {{ query('ansible.builtin.vars', *(query('ansible.builtin.varnames', '^node_exporter_collectors__.+') | sort)) }}
+__node_exporter_collectors_user: >-
+  {{ ([{}, node_exporter_collectors] + __node_exporter_collector_layers) | combine(recursive=True) }}
+__node_exporter_collectors_effective: >-
+  {{ {'textfile': {'directory': [__node_exporter_root ~ node_exporter_textfile_dir]} if node_exporter_textfile_enabled | bool else false}
+     | combine(__node_exporter_collectors_user, recursive=True) }}
+# These talk to D-Bus
+__node_exporter_needs_dbus: >-
+  {{ __node_exporter_collectors_effective | node_exporter_enabled_collectors | intersect(['systemd', 'logind']) | length > 0 }}
+
+__node_exporter_args: >-
+  {{ (['--collector.disable-defaults'] if node_exporter_collectors_disable_defaults | bool else [])
+     + (__node_exporter_collectors_effective | node_exporter_collector_args)
+     + (['--path.rootfs=/host', '--path.udev.data=/host/run/udev/data'] if __node_exporter_is_container else [])
+     + (['--web.systemd-socket'] if __node_exporter_uses_socket else
+        (node_exporter_web_listen_addresses | map('regex_replace', '^', '--web.listen-address=') | list))
+     + ['--web.telemetry-path=' ~ node_exporter_web_telemetry_path,
+        '--web.max-requests=' ~ node_exporter_web_max_requests]
+     + (['--web.disable-exporter-metrics'] if node_exporter_web_disable_exporter_metrics | bool else [])
+     + (['--web.config.file=' ~ __node_exporter_root ~ node_exporter_config_dir ~ '/web.yml'] if __node_exporter_web_config_enabled else [])
+     + ['--log.level=' ~ node_exporter_log_level, '--log.format=' ~ node_exporter_log_format]
+     + node_exporter_extra_args }}
+
+# --- web.yml ---
+__node_exporter_web_layers: >-
+  {{ query('ansible.builtin.vars', *(query('ansible.builtin.varnames', '^node_exporter_web_config__.+') | sort)) }}
+__node_exporter_web_user: >-
+  {{ ([{}, node_exporter_web_config] + __node_exporter_web_layers) | combine(recursive=True) }}
+__node_exporter_web_tls:
+  cert_file: tls/server.crt
+  key_file: tls/server.key
+  client_ca_file: "{{ 'tls/client-ca.crt' if node_exporter_tls_client_ca | length > 0 else '' }}"
+  client_auth_type: "{{ node_exporter_tls_client_auth_type }}"
+  client_allowed_sans: "{{ node_exporter_tls_client_allowed_sans }}"
+  min_version: "{{ node_exporter_tls_min_version }}"
+  max_version: "{{ node_exporter_tls_max_version }}"
+  cipher_suites: "{{ node_exporter_tls_cipher_suites }}"
+  curve_preferences: "{{ node_exporter_tls_curve_preferences }}"
+__node_exporter_web_http:
+  http2: "{{ none if node_exporter_http2 is none else (node_exporter_http2 | bool) }}"
+  headers: "{{ node_exporter_http_headers }}"
+__node_exporter_web_config_effective: >-
+  {{ {'tls_server_config': (__node_exporter_web_tls | node_exporter_drop_empty) if node_exporter_tls_enabled | bool else {},
+      'http_server_config': __node_exporter_web_http | node_exporter_drop_empty}
+     | node_exporter_drop_empty
+     | combine(__node_exporter_web_user | dict2items | rejectattr('key', 'equalto', 'basic_auth_users') | items2dict, recursive=True) }}
+__node_exporter_web_users_effective: >-
+  {{ node_exporter_basic_auth_users | combine(__node_exporter_web_user.basic_auth_users | default({}, true)) }}
+__node_exporter_web_config_enabled: >-
+  {{ __node_exporter_web_config_effective | length > 0 or __node_exporter_web_users_effective | length > 0 }}
+
+# --- Container ---
+__node_exporter_container_security_opts: >-
+  {{ ['no-new-privileges']
+     + (['label=disable'] if (ansible_facts['selinux'] | default({}, true)).get('status') == 'enabled' else [])
+     + (['apparmor=unconfined'] if __node_exporter_needs_dbus
+        and (ansible_facts['apparmor'] | default({}, true)).get('status') == 'enabled' else []) }}
+__node_exporter_container_environment: >-
+  {{ ({'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=/host/run/dbus/system_bus_socket'} if __node_exporter_needs_dbus else {})
+     | combine(node_exporter_environment) }}
+__node_exporter_container_volumes: >-
+  {{ ['/:/host:ro' ~ (',' ~ node_exporter_container_rootfs_propagation if node_exporter_container_rootfs_propagation | length > 0 else '')]
+     + node_exporter_container_volumes }}
+__node_exporter_container_labels:
+  io.ansible.role: node_exporter
+  io.ansible.runner: "{{ __node_exporter_runner }}"
+__node_exporter_container_caps: "{{ node_exporter_capabilities | map('regex_replace', '^CAP_', '') | list }}"
+# "docker run" arguments shared by the cli and systemd runners
+__node_exporter_container_run_args: >-
+  {{ ['--name', node_exporter_container_name, '--network', node_exporter_container_network, '--pid', 'host',
+      '--user', __node_exporter_uid ~ ':' ~ __node_exporter_gid, '--cap-drop', 'ALL']
+     + (['--read-only'] if node_exporter_container_read_only | bool else [])
+     + (['--userns', node_exporter_container_userns] if node_exporter_container_userns | length > 0 else [])
+     + (['--memory', node_exporter_container_memory] if node_exporter_container_memory | length > 0 else [])
+     + (['--cpus', node_exporter_container_cpus | string] if node_exporter_container_cpus | string | length > 0 else [])
+     + (['--log-driver', node_exporter_container_log_driver] if node_exporter_container_log_driver | length > 0 else [])
+     + (node_exporter_container_log_opts | node_exporter_repeat('--log-opt'))
+     + (__node_exporter_container_caps | node_exporter_repeat('--cap-add'))
+     + (__node_exporter_extra_gids | node_exporter_repeat('--group-add'))
+     + (node_exporter_container_security_opts | node_exporter_repeat('--security-opt'))
+     + (node_exporter_container_ports | node_exporter_repeat('--publish'))
+     + (__node_exporter_container_volumes | node_exporter_repeat('--volume'))
+     + (__node_exporter_container_environment | node_exporter_repeat('--env'))
+     + (__node_exporter_container_labels | node_exporter_repeat('--label'))
+     + node_exporter_container_extra_args }}
+__node_exporter_compose_service: >-
+  {{ {'image': node_exporter_image, 'container_name': node_exporter_container_name,
+      'pull_policy': 'never',
+      'restart': node_exporter_container_restart_policy,
+      'network_mode': node_exporter_container_network, 'pid': 'host',
+      'user': __node_exporter_uid ~ ':' ~ __node_exporter_gid,
+      'cap_drop': ['ALL'], 'cap_add': __node_exporter_container_caps,
+      'read_only': node_exporter_container_read_only | bool,
+      'userns_mode': node_exporter_container_userns,
+      'mem_limit': node_exporter_container_memory, 'cpus': node_exporter_container_cpus | string,
+      'logging': {'driver': node_exporter_container_log_driver, 'options': node_exporter_container_log_opts} | node_exporter_drop_empty,
+      'group_add': __node_exporter_extra_gids, 'security_opt': node_exporter_container_security_opts,
+      'ports': node_exporter_container_ports, 'volumes': __node_exporter_container_volumes,
+      'environment': __node_exporter_container_environment, 'labels': __node_exporter_container_labels,
+      'command': __node_exporter_args}
+     | node_exporter_drop_empty
+     | combine(node_exporter_compose_service_extra, recursive=True) }}
+
+# --- Verification / firewall ---
+__node_exporter_endpoints: "{{ node_exporter_web_listen_addresses | node_exporter_endpoints }}"
+__node_exporter_scheme: "{{ 'https' if __node_exporter_web_config_effective.tls_server_config is defined else 'http' }}"

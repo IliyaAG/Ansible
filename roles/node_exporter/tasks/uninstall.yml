@@ -1,0 +1,84 @@
+---
+- name: Look for installed units
+  ansible.builtin.find:
+    paths: "{{ __node_exporter_unit_dir }}"
+    patterns: ["node_exporter.service", "node_exporter.socket", "node-exporter-textfile-*.timer", "node-exporter-textfile-*.service"]
+  register: __node_exporter_units
+
+- name: Stop and disable the units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  # Sockets and timers first, or they would start their service again
+  loop: "{{ __files | select('search', '\\.(socket|timer)$') | list + __files | select('search', '\\.service$') | list }}"
+  vars:
+    __files: "{{ __node_exporter_units.files | map(attribute='path') | map('basename') | list }}"
+
+- name: Remove containers of this role
+  ansible.builtin.include_tasks: remove-container.yml
+  loop: [docker, podman]
+  loop_control:
+    loop_var: __engine
+  vars:
+    __keep_runner: ""
+
+- name: Remove the distribution package
+  ansible.builtin.package:
+    name: "{{ node_exporter_package_name }}"
+    state: absent
+  when: node_exporter_install_source == 'package' and node_exporter_deployment == 'systemd'
+
+- name: Remove firewall rules
+  ansible.builtin.include_tasks: firewall.yml
+  vars:
+    __node_exporter_firewall_remove: true
+  when: node_exporter_firewall_manage | bool
+
+- name: Delete the units, binary, scripts and compose files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ __node_exporter_units.files | map(attribute='path') | list
+       + [__node_exporter_binary_path, node_exporter_textfile_scripts_dir, node_exporter_compose_dir] }}
+  notify: node_exporter daemon-reload
+
+- name: Delete the configuration, metrics, user and image (node_exporter_uninstall_purge)
+  when: node_exporter_uninstall_purge | bool
+  block:
+    - name: Delete the configuration and textfile metrics
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ node_exporter_config_dir }}"
+        - "{{ node_exporter_textfile_dir }}"
+
+    - name: Delete the parent of the default textfile directory when it is empty
+      ansible.builtin.command: rmdir /var/lib/node_exporter
+      register: __node_exporter_rmdir
+      changed_when: __node_exporter_rmdir.rc == 0
+      failed_when: false
+
+    - name: Delete the user
+      ansible.builtin.user:
+        name: "{{ node_exporter_user }}"
+        state: absent
+      when: node_exporter_manage_user | bool and node_exporter_user != 'root'
+
+    - name: Delete the group
+      ansible.builtin.group:
+        name: "{{ node_exporter_group }}"
+        state: absent
+      when: node_exporter_manage_user | bool and node_exporter_group != 'root'
+
+    - name: Delete the image
+      ansible.builtin.command: "{{ node_exporter_container_engine }} image rm {{ node_exporter_image }}"
+      register: __node_exporter_image_rm
+      changed_when: __node_exporter_image_rm.rc == 0
+      failed_when: false
+      when: node_exporter_deployment == 'container'
+
+- name: Reload systemd
+  ansible.builtin.meta: flush_handlers

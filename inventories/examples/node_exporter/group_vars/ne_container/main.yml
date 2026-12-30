@@ -1,0 +1,9 @@
+---
+node_exporter_deployment: container
+node_exporter_container_engine: docker      # or podman
+node_exporter_container_runner: compose     # cli | compose | systemd
+node_exporter_container_memory: 128m
+# Internal registry
+# node_exporter_image_registry: registry.example.com
+# node_exporter_registry_username: ci-pull
+# node_exporter_registry_password: "{{ vault_registry_password }}"

@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=node_exporter textfile metrics: {{ item.name }}
+
+[Timer]
+{% if item.on_calendar is defined %}
+OnCalendar={{ item.on_calendar }}
+Persistent=true
+{% else %}
+OnBootSec=1min
+OnUnitActiveSec={{ item.interval | default('5min') }}
+{% endif %}
+
+[Install]
+WantedBy=timers.target

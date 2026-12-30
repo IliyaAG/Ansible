@@ -1,0 +1,5 @@
+---
+# Files made with: tools/node_exporter/build-offline-bundle.sh --version 1.13.1 --arch amd64,arm64
+node_exporter_deployment: systemd
+node_exporter_install_source: local
+node_exporter_binary_src: "{{ playbook_dir }}/../../files/offline/node_exporter/{{ node_exporter_archive_name }}"

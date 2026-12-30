@@ -1,0 +1,4 @@
+---
+node_exporter_deployment: systemd
+node_exporter_install_source: download
+# node_exporter_download_proxy: "http://proxy.example.com:3128"

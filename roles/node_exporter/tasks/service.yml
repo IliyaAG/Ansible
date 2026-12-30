@@ -1,0 +1,56 @@
+---
+- name: Remove what a previous deployment type left behind
+  ansible.builtin.include_tasks: cleanup.yml
+
+- name: Run as a systemd unit
+  when: __node_exporter_uses_unit
+  block:
+    - name: Find the container engine
+      ansible.builtin.command: "sh -c 'command -v {{ node_exporter_container_engine }}'"
+      register: __node_exporter_which
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: __node_exporter_is_container
+
+    - name: Write the systemd socket
+      ansible.builtin.template:
+        src: node_exporter.socket.j2
+        dest: "{{ __node_exporter_unit_dir }}/node_exporter.socket"
+        owner: root
+        group: root
+        mode: "0644"
+      when: __node_exporter_uses_socket
+      notify: [node_exporter daemon-reload, node_exporter restart]
+
+    - name: Write the systemd unit
+      ansible.builtin.template:
+        src: node_exporter.service.j2
+        dest: "{{ __node_exporter_unit_dir }}/node_exporter.service"
+        owner: root
+        group: root
+        mode: "0644"
+      vars:
+        __node_exporter_engine_path: >-
+          {{ __node_exporter_which.stdout | default('/usr/bin/' ~ node_exporter_container_engine, true) }}
+      notify: [node_exporter daemon-reload, node_exporter restart]
+
+- name: Run with docker compose
+  ansible.builtin.include_tasks: container-compose.yml
+  when: __node_exporter_runner == 'compose'
+
+- name: Run with the container engine's command line
+  ansible.builtin.include_tasks: container-cli.yml
+  when: __node_exporter_runner == 'cli'
+
+- name: Apply pending changes (daemon-reload, restart)
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: "{{ node_exporter_service_enabled }}"
+    state: "{{ node_exporter_service_state }}"
+  # A socket must be stopped first or it starts the service again
+  loop: "{{ (['node_exporter.socket'] if __node_exporter_uses_socket else []) + ['node_exporter.service'] }}"
+  when: __node_exporter_uses_unit and not ansible_check_mode

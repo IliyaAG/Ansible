@@ -1,0 +1,5 @@
+---
+# Files made with: tools/node_exporter/build-offline-bundle.sh --version 1.13.1 --images
+node_exporter_deployment: container
+node_exporter_image_archive_src: >-
+  {{ playbook_dir }}/../../files/offline/node_exporter/node-exporter-image-{{ node_exporter_image_tag }}-{{ node_exporter_arch }}.tar

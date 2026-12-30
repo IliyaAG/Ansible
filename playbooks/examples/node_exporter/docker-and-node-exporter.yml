@@ -1,0 +1,13 @@
+---
+# Install Docker with roles/docker, then run node_exporter as a container.
+#   ansible-playbook -i inventories/examples/node_exporter playbooks/node_exporter/docker-and-node-exporter.yml --ask-vault-pass
+- name: Docker Engine and a node_exporter container
+  hosts: docker_hosts
+  become: true
+  serial: "{{ node_exporter_serial | default('25%') }}"
+  max_fail_percentage: 0
+  roles:
+    - role: docker
+    - role: node_exporter
+      vars:
+        node_exporter_deployment: container

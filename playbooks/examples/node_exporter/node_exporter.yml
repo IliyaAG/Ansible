@@ -1,0 +1,12 @@
+---
+# Install / configure / upgrade node_exporter.
+#   ansible-playbook -i inventories/examples/node_exporter playbooks/node_exporter/node_exporter.yml --ask-vault-pass
+#   ... --tags node_exporter_config            # only web.yml, TLS, flags and the service
+#   ... -e node_exporter_version=1.13.0        # rolling version change
+- name: Prometheus node_exporter
+  hosts: node_exporter_hosts
+  become: true
+  serial: "{{ node_exporter_serial | default('25%') }}"
+  max_fail_percentage: 0
+  roles:
+    - role: node_exporter

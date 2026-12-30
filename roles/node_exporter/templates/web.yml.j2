@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+{% if __node_exporter_web_config_effective | length > 0 %}
+{{ __node_exporter_web_config_effective | to_nice_yaml(indent=2, width=1000) }}
+{%- endif %}
+{% if __node_exporter_web_users_effective | length > 0 %}
+basic_auth_users:
+{% for user, password in __node_exporter_web_users_effective | dictsort %}
+{# The salt depends only on the user and the host, so the hash (and this file) stays the same between runs #}
+{% set salt = ((inventory_hostname ~ ':' ~ user) | hash('sha256'))[:21] ~ '.' %}
+  {{ user | to_json }}: {{ (password if password is match('^\\$2[abxy]\\$') else
+       (password | string | password_hash('bcrypt', salt=salt, rounds=node_exporter_basic_auth_bcrypt_rounds | int))) | to_json }}
+{% endfor %}
+{% endif %}

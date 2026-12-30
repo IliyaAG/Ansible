@@ -1,0 +1,126 @@
+---
+- name: Install the certificate and key from variables
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ node_exporter_config_dir }}/tls/{{ item.file }}"
+    owner: root
+    group: "{{ __node_exporter_gid }}"
+    mode: "0640"
+  loop:
+    - {file: server.crt, content: "{{ node_exporter_tls_cert }}"}
+    - {file: server.key, content: "{{ node_exporter_tls_key }}"}
+  loop_control:
+    label: "{{ item.file }}"
+  when: node_exporter_tls_source == 'content'
+  no_log: "{{ node_exporter_no_log }}"
+  notify: node_exporter restart
+
+- name: Copy the certificate and key from the host
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ node_exporter_config_dir }}/tls/{{ item.file }}"
+    remote_src: true
+    owner: root
+    group: "{{ __node_exporter_gid }}"
+    mode: "0640"
+  loop:
+    - {file: server.crt, src: "{{ node_exporter_tls_remote_cert_path }}"}
+    - {file: server.key, src: "{{ node_exporter_tls_remote_key_path }}"}
+  loop_control:
+    label: "{{ item.src }}"
+  when: node_exporter_tls_source == 'remote'
+  notify: node_exporter restart
+
+- name: Generate a self-signed certificate
+  when: node_exporter_tls_source == 'selfsigned'
+  block:
+    - name: Look for openssl
+      ansible.builtin.command: openssl version
+      register: __node_exporter_openssl
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Install openssl
+      ansible.builtin.package:
+        name: openssl
+        state: present
+      when: __node_exporter_openssl.rc | default(1) != 0
+
+    - name: Record what the certificate must contain
+      ansible.builtin.copy:
+        content: |
+          subject=/CN={{ node_exporter_tls_selfsigned_cn }}
+          subjectAltName={{ node_exporter_tls_selfsigned_sans | join(',') }}
+          days={{ node_exporter_tls_selfsigned_days }}
+        dest: "{{ node_exporter_config_dir }}/tls/selfsigned.params"
+        owner: root
+        group: root
+        mode: "0600"
+      register: __node_exporter_selfsigned_params
+
+    - name: Check how long the current certificate is valid
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -noout
+          - -checkend
+          - "{{ node_exporter_tls_selfsigned_renew_days | int * 86400 }}"
+          - -in
+          - "{{ node_exporter_config_dir }}/tls/server.crt"
+      register: __node_exporter_checkend
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Create the certificate
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - ec
+          - -pkeyopt
+          - ec_paramgen_curve:prime256v1
+          - -nodes
+          - -days
+          - "{{ node_exporter_tls_selfsigned_days | string }}"
+          - -subj
+          - "/CN={{ node_exporter_tls_selfsigned_cn }}"
+          - -addext
+          - "subjectAltName={{ node_exporter_tls_selfsigned_sans | join(',') }}"
+          - -keyout
+          - "{{ node_exporter_config_dir }}/tls/server.key"
+          - -out
+          - "{{ node_exporter_config_dir }}/tls/server.crt"
+      changed_when: true
+      when: __node_exporter_selfsigned_params is changed or __node_exporter_checkend.rc | default(1) != 0
+      notify: node_exporter restart
+
+    - name: Set permissions on the self-signed files
+      ansible.builtin.file:
+        path: "{{ node_exporter_config_dir }}/tls/{{ item }}"
+        owner: root
+        group: "{{ __node_exporter_gid }}"
+        mode: "0640"
+      loop: [server.crt, server.key]
+      when: not ansible_check_mode
+
+    - name: Collect the certificate for Prometheus
+      ansible.builtin.fetch:
+        src: "{{ node_exporter_config_dir }}/tls/server.crt"
+        dest: "{{ node_exporter_tls_selfsigned_fetch_dir }}/{{ inventory_hostname }}.crt"
+        flat: true
+      when: node_exporter_tls_selfsigned_fetch_dir | length > 0 and not ansible_check_mode
+
+- name: Install the client CA (mTLS)
+  ansible.builtin.copy:
+    content: "{{ node_exporter_tls_client_ca }}"
+    dest: "{{ node_exporter_config_dir }}/tls/client-ca.crt"
+    owner: root
+    group: "{{ __node_exporter_gid }}"
+    mode: "0640"
+  when: node_exporter_tls_client_ca | length > 0
+  notify: node_exporter restart

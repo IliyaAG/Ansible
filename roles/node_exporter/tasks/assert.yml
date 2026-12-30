@@ -1,0 +1,75 @@
+---
+- name: Check the role options
+  ansible.builtin.assert:
+    that:
+      - node_exporter_state in ['present', 'absent']
+      - node_exporter_deployment in ['systemd', 'container']
+      - node_exporter_install_source in ['download', 'controller_download', 'local', 'remote', 'package']
+      - node_exporter_container_engine in ['docker', 'podman']
+      - node_exporter_container_runner in ['cli', 'compose', 'systemd']
+      - node_exporter_image_pull in ['missing', 'always', 'never']
+      - node_exporter_tls_source in ['content', 'remote', 'selfsigned']
+      - node_exporter_service_state in ['started', 'stopped']
+      - node_exporter_firewall_backend in ['auto', 'firewalld', 'ufw']
+      - node_exporter_verify_collectors in ['warn', 'fail', 'ignore']
+      - node_exporter_version is string
+      - node_exporter_version == 'latest' or node_exporter_version is match('^[0-9]+\.[0-9]+\.[0-9]+')
+      - node_exporter_collectors is mapping
+      - node_exporter_web_config is mapping
+      - node_exporter_basic_auth_users is mapping
+      - node_exporter_web_listen_addresses is sequence and node_exporter_web_listen_addresses is not string
+      - node_exporter_web_listen_addresses | length > 0
+    fail_msg: "Invalid role option; see defaults/main.yml for the allowed values (the version has no leading v)."
+    quiet: true
+
+- name: Check that systemd manages the host
+  ansible.builtin.assert:
+    that: ansible_facts['service_mgr'] == 'systemd'
+    fail_msg: >-
+      The service manager is {{ ansible_facts['service_mgr'] }}. Without systemd use
+      node_exporter_deployment=container with the cli or compose runner, and no textfile scripts.
+    quiet: true
+  when: >-
+    node_exporter_state != 'absent'
+    and (__node_exporter_uses_unit or node_exporter_textfile_scripts | length > 0)
+
+- name: Check the binary source
+  ansible.builtin.assert:
+    that:
+      - node_exporter_install_source not in ['local', 'remote'] or node_exporter_binary_src | length > 0
+      - node_exporter_install_source not in ['local', 'remote'] or node_exporter_version != 'latest'
+    fail_msg: "node_exporter_install_source={{ node_exporter_install_source }} needs node_exporter_binary_src and an exact node_exporter_version."
+    quiet: true
+  when: node_exporter_state != 'absent' and node_exporter_deployment == 'systemd'
+
+- name: Check container options
+  ansible.builtin.assert:
+    that:
+      - not (node_exporter_container_engine == 'podman' and node_exporter_container_runner == 'compose')
+      - not (node_exporter_container_ports | length > 0 and node_exporter_container_network == 'host')
+    fail_msg: "The compose runner needs Docker, and node_exporter_container_ports needs a network other than host."
+    quiet: true
+  when: node_exporter_state != 'absent' and node_exporter_deployment == 'container'
+
+- name: Check TLS options
+  ansible.builtin.assert:
+    that:
+      - node_exporter_tls_source != 'content' or (node_exporter_tls_cert | length > 0 and node_exporter_tls_key | length > 0)
+      - >-
+        node_exporter_tls_source != 'remote'
+        or (node_exporter_tls_remote_cert_path | length > 0 and node_exporter_tls_remote_key_path | length > 0)
+    fail_msg: "TLS is enabled but the certificate or key for node_exporter_tls_source={{ node_exporter_tls_source }} is missing."
+    quiet: true
+  when: node_exporter_state != 'absent' and node_exporter_tls_enabled | bool
+
+- name: Check basic auth users
+  ansible.builtin.assert:
+    that:
+      # bcrypt ignores or rejects everything after 72 bytes
+      - __node_exporter_web_users_effective.values() | select('string') | list | length == __node_exporter_web_users_effective | length
+      - __node_exporter_web_users_effective.values() | map('length') | select('equalto', 0) | list | length == 0
+      - __node_exporter_web_users_effective.values() | map('length') | select('gt', 72) | list | length == 0
+    fail_msg: "Every password in node_exporter_basic_auth_users must be a string of 1 to 72 characters (or a bcrypt hash)."
+    quiet: true
+  when: node_exporter_state != 'absent'
+  no_log: "{{ node_exporter_no_log }}"

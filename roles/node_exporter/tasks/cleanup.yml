@@ -1,0 +1,69 @@
+---
+# Only one node_exporter may own the port: remove the deployment types that are not selected.
+- name: Look for units
+  ansible.builtin.stat:
+    path: "{{ __node_exporter_unit_dir }}/{{ item }}"
+  loop: [node_exporter.service, node_exporter.socket]
+  register: __node_exporter_units
+
+- name: Stop units that are no longer used
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ __node_exporter_units.results | selectattr('stat.exists') | reverse | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  register: __node_exporter_stopped
+  when: >-
+    (not __node_exporter_uses_unit) or (item.item == 'node_exporter.socket' and not __node_exporter_uses_socket)
+
+- name: Delete units that are no longer used
+  ansible.builtin.file:
+    path: "{{ __node_exporter_unit_dir }}/{{ item.item }}"
+    state: absent
+  loop: "{{ __node_exporter_units.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: >-
+    (not __node_exporter_uses_unit) or (item.item == 'node_exporter.socket' and not __node_exporter_uses_socket)
+  notify: node_exporter daemon-reload
+
+# is-enabled is read-only, and the systemd module cannot ask about a unit that may not exist
+- name: Look for units shipped by distribution packages  # noqa: command-instead-of-module
+  ansible.builtin.command: "systemctl is-enabled {{ item }}"
+  loop: "{{ __node_exporter_package_units }}"
+  register: __node_exporter_foreign
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: ansible_facts['service_mgr'] == 'systemd'
+
+- name: Stop and disable units shipped by distribution packages
+  ansible.builtin.systemd_service:
+    name: "{{ item.item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ __node_exporter_foreign.results | selectattr('stdout', 'defined') | selectattr('stdout', 'equalto', 'enabled') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Remove containers of this role that use another runner
+  ansible.builtin.include_tasks: remove-container.yml
+  loop: [docker, podman]
+  loop_control:
+    loop_var: __engine
+  vars:
+    __keep_runner: "{{ __node_exporter_runner if __engine == node_exporter_container_engine else 'none' }}"
+
+- name: Delete an unused compose file
+  ansible.builtin.file:
+    path: "{{ node_exporter_compose_dir }}"
+    state: absent
+  when: __node_exporter_runner != 'compose'
+
+- name: Delete an unused native binary
+  ansible.builtin.file:
+    path: "{{ __node_exporter_binary_path }}"
+    state: absent
+  when: __node_exporter_is_container or node_exporter_install_source == 'package'

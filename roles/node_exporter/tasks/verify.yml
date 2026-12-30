@@ -1,0 +1,69 @@
+---
+- name: Check the metrics endpoint
+  vars:
+    __tls: "{{ __node_exporter_web_config_effective.tls_server_config | default({}) }}"
+    # Without a client certificate only the TCP port can be checked
+    __needs_client_cert: "{{ __tls.client_auth_type | default('') is match('Require') }}"
+    __plain_users: >-
+      {{ __node_exporter_web_users_effective | dict2items | rejectattr('value', 'match', '^\$2[abxy]\$') | list }}
+    __has_auth: "{{ __node_exporter_web_users_effective | length > 0 }}"
+  block:
+    - name: Wait for the port
+      ansible.builtin.wait_for:
+        host: "{{ item.connect | regex_replace('[][]', '') }}"
+        port: "{{ item.port }}"
+        timeout: 30
+      loop: "{{ __node_exporter_endpoints }}"
+      loop_control:
+        label: "{{ item.connect }}:{{ item.port }}"
+
+    - name: Read the metrics
+      ansible.builtin.uri:
+        url: "{{ __node_exporter_scheme }}://{{ item.connect }}:{{ item.port }}{{ node_exporter_web_telemetry_path }}"
+        validate_certs: false
+        use_proxy: false
+        return_content: true
+        url_username: "{{ __plain_users[0].key if __plain_users | length > 0 else omit }}"
+        url_password: "{{ __plain_users[0].value if __plain_users | length > 0 else omit }}"
+        force_basic_auth: "{{ __plain_users | length > 0 }}"
+        # Only hashes are known: the right answer is "401 Unauthorized"
+        status_code: "{{ 401 if __has_auth and __plain_users | length == 0 else 200 }}"
+      loop: "{{ __node_exporter_endpoints }}"
+      loop_control:
+        label: "{{ item.connect }}:{{ item.port }}"
+      register: __node_exporter_metrics
+      until: __node_exporter_metrics is succeeded
+      retries: "{{ node_exporter_verify_retries }}"
+      delay: 2
+      no_log: "{{ node_exporter_no_log and __has_auth }}"
+      when: not __needs_client_cert
+  rescue:
+    - name: Read the log
+      ansible.builtin.shell: >-
+        {{ 'journalctl -u node_exporter.service -n 20 --no-pager -o cat' if __node_exporter_uses_unit
+           else node_exporter_container_engine ~ ' logs --tail 20 ' ~ node_exporter_container_name }} 2>&1
+      register: __node_exporter_log
+      changed_when: false
+      failed_when: false
+
+    - name: Stop because node_exporter does not serve metrics
+      ansible.builtin.fail:
+        msg: "node_exporter does not serve metrics as configured. Last log lines:\n{{ __node_exporter_log.stdout }}"
+
+- name: Report requested collectors that fail
+  ansible.builtin.debug:
+    msg: "These collectors are enabled but return an error on {{ inventory_hostname }}: {{ __failing | join(', ') }}"
+  vars: &collectors
+    __content: "{{ (__node_exporter_metrics.results | default([]) | map(attribute='content', default='') | list + ['']) | first }}"
+    __failing: >-
+      {{ __content | regex_findall('node_scrape_collector_success\{collector="([^"]+)"\} 0')
+         | intersect(__node_exporter_collectors_user | node_exporter_enabled_collectors) }}
+  when: node_exporter_verify_collectors == 'warn' and __failing | length > 0
+
+- name: Stop when requested collectors fail
+  ansible.builtin.assert:
+    that: __failing | length == 0
+    fail_msg: "These collectors are enabled but return an error: {{ __failing | join(', ') }}"
+    quiet: true
+  vars: *collectors
+  when: node_exporter_verify_collectors == 'fail'

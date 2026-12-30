@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=node_exporter textfile metrics: {{ item.name }}
+
+[Service]
+Type=oneshot
+User={{ item.user | default('root') }}
+Group={{ node_exporter_textfile_dir_group }}
+UMask=0022
+# Write to a temporary file and rename it, so node_exporter never reads half a file
+ExecStart=/bin/sh -c '{{ node_exporter_textfile_scripts_dir }}/{{ item.name }} > {{ node_exporter_textfile_dir }}/.{{ item.name }}.tmp && mv -f {{ node_exporter_textfile_dir }}/.{{ item.name }}.tmp {{ node_exporter_textfile_dir }}/{{ item.name }}.prom'

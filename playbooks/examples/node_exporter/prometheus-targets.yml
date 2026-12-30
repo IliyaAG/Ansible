@@ -1,0 +1,34 @@
+---
+# Write a Prometheus file_sd target file from the inventory (no connection to the hosts).
+#   ansible-playbook -i inventories/examples/node_exporter playbooks/node_exporter/prometheus-targets.yml --ask-vault-pass
+#   ... -e targets_file=/etc/prometheus/file_sd/node.yml
+#
+# prometheus.yml (the scheme of each host comes from its target labels):
+#   - job_name: node
+#     file_sd_configs: [{files: [/etc/prometheus/file_sd/node.yml]}]
+#     basic_auth: {username: prometheus, password_file: /etc/prometheus/node_password}
+#     tls_config: {ca_file: /etc/prometheus/node-ca.crt}
+- name: Prometheus targets
+  hosts: node_exporter_hosts
+  gather_facts: false
+  tasks:
+    - name: Write the target file
+      ansible.builtin.copy:
+        content: |
+          # Generated from the Ansible inventory by playbooks/node_exporter/prometheus-targets.yml
+          {% for host in ansible_play_hosts_all | sort %}
+          {% set v = hostvars[host] %}
+          {% set port = (v.node_exporter_web_listen_addresses | default([':9100']) | first).split(':') | last %}
+          - targets: ["{{ v.ansible_host | default(host) }}:{{ port }}"]
+            labels:
+              instance: "{{ host }}"
+              __scheme__: "{{ 'https' if v.node_exporter_tls_enabled | default(false) | bool else 'http' }}"
+          {% if v.node_exporter_web_telemetry_path is defined %}
+              __metrics_path__: "{{ v.node_exporter_web_telemetry_path }}"
+          {% endif %}
+          {% endfor %}
+        dest: "{{ targets_file | default(playbook_dir ~ '/../../files/node_exporter/prometheus-targets.yml') }}"
+        mode: "0644"
+      delegate_to: localhost
+      become: false
+      run_once: true

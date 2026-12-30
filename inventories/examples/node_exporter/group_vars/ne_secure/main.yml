@@ -1,0 +1,14 @@
+---
+# HTTPS + basic auth. The certificate is generated on the host and copied to the controller,
+# where Prometheus can use it as ca_file.
+node_exporter_tls_enabled: true
+node_exporter_tls_source: selfsigned
+node_exporter_tls_selfsigned_fetch_dir: "{{ playbook_dir }}/../../files/node_exporter/certs"
+node_exporter_basic_auth_users:
+  prometheus: "{{ vault_node_exporter_password }}"
+
+# With your own CA instead (tools/node_exporter/gen-certs.sh), including client certificates (mTLS):
+# node_exporter_tls_source: content
+# node_exporter_tls_cert: "{{ lookup('ansible.builtin.file', 'files/node_exporter/certs/' ~ inventory_hostname ~ '.crt') }}"
+# node_exporter_tls_key: "{{ lookup('ansible.builtin.file', 'files/node_exporter/certs/' ~ inventory_hostname ~ '.key') }}"
+# node_exporter_tls_client_ca: "{{ lookup('ansible.builtin.file', 'files/node_exporter/certs/ca.crt') }}"
